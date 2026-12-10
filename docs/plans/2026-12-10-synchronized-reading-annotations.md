@@ -6,7 +6,7 @@
 
 **Architecture:** Keep the plugin a generator. Add an optional feature block and checked-in local-reader templates copied into the generated vault. The reader uses a local helper and an alignment sidecar; each annotation remains a separate inbox Markdown record linked to the book and grouped by session. Setup detects requirements, asks before installing tools or downloading models, and uses an isolated environment. If automatic alignment is unavailable, clearly labeled manual capture remains available.
 
-**Tech Stack:** Static HTML/CSS/JavaScript reader plus a cross-platform local helper. Python 3 is the leading helper candidate. Select the alignment engine and environment manager in Task 1; do not install or pin a production ML stack before that gate. Compare direct transcript alignment (Montreal Forced Aligner) with local word-timestamping plus text-to-Markdown matching (WhisperX). Reject any option that cannot meet the cross-platform, licensing, model-consent, or long-audio requirements.
+**Tech Stack:** Static HTML/CSS/JavaScript reader plus a cross-platform local helper. Use `whisper.cpp` for local ASR, word timestamps, and deterministic transcript-to-Markdown matching. Prototype Vulkan/MoltenVK acceleration on the Intel Mac with CPU fallback; use Metal where supported on Apple Silicon and CPU elsewhere. Keep model downloads separately approval-gated.
 
 ---
 
@@ -22,34 +22,35 @@
 - Any real dependency or model download must be listed with version/provider, expected size, and license, and must wait for explicit user approval. Declining leaves manual capture usable.
 - Before adding Python dependencies or writing Python implementation code, invoke `@managing-python-dependencies`; use `@python-fact-grounded-coding` while implementing Python behavior.
 
-## Task 1: Select and Record the Local Alignment Stack
+## Task 1: Prototype whisper.cpp with Intel Vulkan/MoltenVK
 
 **Files:**
 - Modify: `docs/plans/2026-12-10-synchronized-reading-annotations-design.md`
 
-**Step 1: Compare candidate contracts**
+**Step 1: Record the target machine and existing Vulkan baseline**
 
-Read the official workflows and installation instructions:
+The target is Intel macOS with an AMD Radeon Pro 580. Check and record:
 
-- WhisperX: https://github.com/m-bain/whisperX
-- Montreal Forced Aligner workflows: https://montreal-forced-aligner.readthedocs.io/en/latest/user_guide/workflows/
-- Montreal Forced Aligner installation: https://montreal-forced-aligner.readthedocs.io/en/v3.4.0/installation.html
-- Stable-ts (historical comparison only; repository is archived): https://github.com/jianfch/stable-ts
-- aeneas (historical comparison only): https://github.com/readbeyond/aeneas
+- whisper.cpp source commit and its CMake Vulkan option
+- compiler, CMake, Vulkan loader/headers, MoltenVK, and GPU detected through the existing no-portability ICD
+- whether `whisper-cli` is already installed
+- CPU-only build remains possible if Vulkan configuration or device initialization fails
 
-Record whether each candidate accepts the known book text directly, handles long audio, supplies useful confidence, supports CPU execution and the target operating systems, its software/model licenses, install route, and model download size. Do not equate an OS-independent package classifier with tested support on every OS.
+Do not change the user's QMD installation, edit its package files, write a new ICD, or change global `launchctl` state. Reuse the already configured Vulkan environment only for the prototype process.
 
-**Step 2: Run a bounded local prototype**
+**Step 2: Build whisper.cpp in temporary storage**
 
-Use a short synthetic or public-domain audio/text fixture. Test one English chapter and one long segment; never use the user's book for this spike. Install candidates only in a temporary isolated environment after displaying the full dependency and model list and obtaining approval.
+Build the official `ggml-org/whisper.cpp` source in a temporary directory with `GGML_VULKAN=ON` and `GGML_METAL=OFF`, pointing CMake at the existing MacPorts Vulkan installation. Disabling Metal makes whisper.cpp's GPU device index unambiguously target Vulkan on this Intel test host; the CPU backend remains built in. Record the exact source commit and configure log. Do not install dependencies or download a model without approval.
 
-**Step 3: Choose or stop**
+**Spike result:** commit `1cffd26ecde93c58913779ba22f66c90afc60ebd` (`1.9.6-dev`) configured and built the x86_64 `whisper-cli`; its linked backends include Vulkan and CPU, and `vulkaninfo` sees the Radeon Pro 580 through MoltenVK 1.4.2. This does not yet verify whisper model inference or GPU offload.
 
-Choose the smallest candidate that maps known spoken text to the correct Markdown passage, exposes enough evidence to reject uncertain anchors, supports the targeted OSes, and can be installed without global package changes. If no candidate meets those constraints, stop before implementation and present the trade-off; manual capture remains the fallback.
+**Step 3: Verify backend initialization and CPU fallback**
 
-**Step 4: Update the design**
+Before inference, verify the binary was built with Vulkan and that MoltenVK enumerates the Radeon Pro 580. Present the exact model metadata (provider, expected download size, license) and obtain separate approval before downloading it. The proposed `ggerganov/whisper.cpp` `base.en` model is 142 MiB and its Hugging Face model card labels it MIT; the approval request received no response, so no model was downloaded. Once explicitly approved, use a short synthetic or public-domain audio/text fixture, never the user's book, to compare Vulkan and explicit CPU inference. Record word-timestamp quality, transcript-to-Markdown matching behavior, elapsed time, and fallback behavior. If no model is approved, stop after build/device verification and leave inference unclaimed.
 
-Record the selected engine, helper runtime, environment manager, supported languages/OSes, pinned versions, model provider/license/size, benchmark result, and any limits in the design document. Re-read the design to ensure model downloads require separate approval.
+**Step 4: Confirm the implementation contract**
+
+Use timestamped Whisper output plus deterministic sequence matching to Markdown; keep exact text, matched passage range, confidence/evidence, and unmatched spans. Treat word timestamps as experimental. Require confirmation or manual capture for weak matches. Document the verified OS/backend matrix and retain CPU as the Intel fallback; do not claim MoltenVK support on other systems from this single-machine test.
 
 ## Task 2: Define Annotation and Alignment Contracts
 
@@ -112,9 +113,9 @@ Expected: PASS with no network access and no global environment changes.
 
 Use a deterministic fake aligner to test timestamp ordering, conversion from aligned words to Markdown paragraph anchors, book/audio fingerprinting, confidence handling, and invalidation when either source changes.
 
-**Step 2: Implement the selected engine adapter**
+**Step 2: Implement the whisper.cpp engine adapter**
 
-Wrap the Task 1 engine behind a narrow adapter. Convert Markdown headings/paragraphs into stable locators, normalize text without mutating the source, persist the sidecar atomically, and retain enough match evidence to explain uncertain mappings.
+Wrap the Task 1 `whisper.cpp` runner behind a narrow adapter. Convert Markdown headings/paragraphs into stable locators, normalize text without mutating the source, align timestamped transcript words to the book with deterministic sequence matching, persist the sidecar atomically, and retain enough match evidence to explain uncertain mappings.
 
 **Step 3: Add uncertainty and recovery tests**
 
