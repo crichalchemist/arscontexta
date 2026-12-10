@@ -1,0 +1,483 @@
+"""Loopback-only local service for the synchronized reading interface."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+import functools
+import hashlib
+import hmac
+import json
+import mimetypes
+import os
+from pathlib import Path, PureWindowsPath
+import re
+import secrets
+import tempfile
+import threading
+from typing import Dict, Optional, Tuple, Union
+from urllib.parse import parse_qs, urlsplit
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from generators.reading_reader.contracts import AnnotationRecord
+
+
+_MAX_ANNOTATION_BYTES = 1_048_576
+_FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
+_STATIC_FILES = {
+    "/": "index.html",
+    "/reader.js": "reader.js",
+    "/reader.css": "reader.css",
+}
+_SECURITY_HEADERS = (
+    ("X-Content-Type-Options", "nosniff"),
+    (
+        "Content-Security-Policy",
+        "default-src 'self'; connect-src 'self'; media-src 'self' blob:; "
+        "style-src 'self'; script-src 'self'; img-src 'self' data:",
+    ),
+)
+
+
+class _ReaderConfig:
+    def __init__(
+        self,
+        vault_root: Path,
+        alignment_root: Path,
+        annotation_root: Path,
+        static_root: Path,
+        session_token: str,
+    ) -> None:
+        self.vault_root = vault_root
+        self.alignment_root = alignment_root
+        self.annotation_root = annotation_root
+        self.static_root = static_root
+        self.session_token = session_token
+        self.write_lock = threading.Lock()
+
+
+def _ensure_inside(root: Path, candidate: Path, name: str) -> Path:
+    try:
+        candidate.relative_to(root)
+    except ValueError as error:
+        raise PermissionError(f"{name} must remain inside the selected vault") from error
+    return candidate
+
+
+def _config_directory(root: Path, directory: Union[str, Path], name: str) -> Path:
+    candidate = Path(directory)
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    resolved = candidate.resolve(strict=True)
+    _ensure_inside(root, resolved, name)
+    if not resolved.is_dir():
+        raise ValueError(f"{name} must be a directory")
+    return resolved
+
+
+def _create_data_directory(root: Path, parent: Path, name: str) -> Path:
+    candidate = parent / name
+    candidate.mkdir(exist_ok=True)
+    resolved = candidate.resolve(strict=True)
+    _ensure_inside(root, resolved, name)
+    if not resolved.is_dir():
+        raise ValueError(f"{name} must be a directory")
+    return resolved
+
+
+def _required_query_value(query: str, name: str) -> str:
+    values = parse_qs(query, keep_blank_values=True).get(name, [])
+    if len(values) != 1 or not values[0]:
+        raise ValueError(f"exactly one non-empty {name} query parameter is required")
+    return values[0]
+
+
+def _contained_file(root: Path, relative_path: str) -> Path:
+    if (
+        not relative_path
+        or "\x00" in relative_path
+        or "\\" in relative_path
+        or PureWindowsPath(relative_path).is_absolute()
+    ):
+        raise ValueError("path must be a relative vault path")
+    candidate = Path(relative_path)
+    if candidate.is_absolute() or ".." in candidate.parts:
+        raise ValueError("path must not be absolute or traverse parent directories")
+    resolved = (root / candidate).resolve(strict=True)
+    _ensure_inside(root, resolved, "requested file")
+    if not resolved.is_file():
+        raise ValueError("requested path is not a file")
+    return resolved
+
+
+def _file_fingerprint(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _book_text_fingerprint(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class _ReaderRequestHandler(BaseHTTPRequestHandler):
+    server_version = "ArsContextaReader/1.0"
+    sys_version = ""
+
+    def __init__(self, *args, config: _ReaderConfig, **kwargs) -> None:
+        self._config = config
+        super().__init__(*args, **kwargs)
+
+    def _send_headers(
+        self,
+        status: int,
+        content_type: str,
+        content_length: Optional[int] = None,
+    ) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        if content_length is not None:
+            self.send_header("Content-Length", str(content_length))
+        self.send_header("Cache-Control", "no-store")
+        for name, value in _SECURITY_HEADERS:
+            self.send_header(name, value)
+        self.end_headers()
+
+    def _send_json(self, status: int, payload: Dict[str, object]) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._send_headers(status, "application/json; charset=utf-8", len(body))
+        self.wfile.write(body)
+
+    def _send_error_json(self, status: int, message: str) -> None:
+        self._send_json(status, {"error": message})
+
+    def _serve_file(self, path: Path, content_type: str) -> None:
+        size = path.stat().st_size
+        self._send_headers(200, content_type, size)
+        with path.open("rb") as source:
+            while True:
+                chunk = source.read(64 * 1024)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+
+    def _serve_static(self, request_path: str) -> None:
+        filename = _STATIC_FILES.get(request_path)
+        if filename is None:
+            self._send_error_json(404, "not found")
+            return
+        try:
+            path = _contained_file(self._config.static_root, filename)
+        except PermissionError as error:
+            self._send_error_json(403, str(error))
+            return
+        except FileNotFoundError:
+            self._send_error_json(404, "reader asset not found")
+            return
+        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        self._serve_file(path, content_type)
+
+    def _serve_vault_file(
+        self,
+        query: str,
+        query_name: str,
+        root: Path,
+        suffix: str,
+        content_type: str,
+    ) -> None:
+        try:
+            relative_path = _required_query_value(query, query_name)
+            path = _contained_file(root, relative_path)
+            if path.suffix.lower() != suffix:
+                raise ValueError(f"requested file must have a {suffix} extension")
+        except ValueError as error:
+            self._send_error_json(400, str(error))
+            return
+        except PermissionError as error:
+            self._send_error_json(403, str(error))
+            return
+        except FileNotFoundError:
+            self._send_error_json(404, "requested file not found")
+            return
+
+        if content_type == "application/json; charset=utf-8":
+            try:
+                body = path.read_bytes()
+                json.loads(body)
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                self._send_error_json(500, "alignment sidecar is not readable JSON")
+                return
+            self._send_headers(200, content_type, len(body))
+            self.wfile.write(body)
+            return
+
+        self._serve_file(path, content_type)
+
+    def do_GET(self) -> None:
+        request = urlsplit(self.path)
+        if request.path in _STATIC_FILES:
+            self._serve_static(request.path)
+        elif request.path == "/api/session":
+            self._send_json(200, {"token": self._config.session_token})
+        elif request.path == "/api/book":
+            self._serve_book(request.query)
+        elif request.path == "/api/audio":
+            self._serve_vault_file(
+                request.query,
+                "path",
+                self._config.vault_root,
+                ".mp3",
+                "audio/mpeg",
+            )
+        elif request.path == "/api/alignment":
+            self._serve_vault_file(
+                request.query,
+                "path",
+                self._config.alignment_root,
+                ".json",
+                "application/json; charset=utf-8",
+            )
+        elif request.path == "/api/alignment/status":
+            self._serve_alignment_status(request.query)
+        else:
+            self._send_error_json(404, "not found")
+
+    def _serve_book(self, query: str) -> None:
+        try:
+            relative_path = _required_query_value(query, "path")
+            path = _contained_file(self._config.vault_root, relative_path)
+            if path.suffix.lower() != ".md":
+                raise ValueError("requested file must have a .md extension")
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            self._send_error_json(400, "book must be UTF-8 encoded Markdown")
+            return
+        except ValueError as error:
+            self._send_error_json(400, str(error))
+            return
+        except PermissionError as error:
+            self._send_error_json(403, str(error))
+            return
+        except FileNotFoundError:
+            self._send_error_json(404, "requested book not found")
+            return
+        except OSError:
+            self._send_error_json(500, "book could not be read")
+            return
+
+        self._send_json(200, {"path": relative_path, "text": text})
+
+    def _serve_alignment_status(self, query: str) -> None:
+        try:
+            book_relative = _required_query_value(query, "book")
+            audio_relative = _required_query_value(query, "audio")
+            alignment_relative = _required_query_value(query, "path")
+            book_path = _contained_file(self._config.vault_root, book_relative)
+            audio_path = _contained_file(self._config.vault_root, audio_relative)
+            sidecar_path = _contained_file(
+                self._config.alignment_root, alignment_relative
+            )
+            if book_path.suffix.lower() != ".md":
+                raise ValueError("book must have a .md extension")
+            if audio_path.suffix.lower() != ".mp3":
+                raise ValueError("audio must have a .mp3 extension")
+            if sidecar_path.suffix.lower() != ".json":
+                raise ValueError("alignment sidecar must have a .json extension")
+        except ValueError as error:
+            self._send_error_json(400, str(error))
+            return
+        except PermissionError as error:
+            self._send_error_json(403, str(error))
+            return
+        except FileNotFoundError:
+            self._send_error_json(404, "alignment source or sidecar not found")
+            return
+
+        try:
+            sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            self._send_json(
+                200,
+                {"status": "stale", "reason": "alignment sidecar cannot be verified"},
+            )
+            return
+
+        if not isinstance(sidecar, dict):
+            self._send_json(
+                200,
+                {"status": "stale", "reason": "alignment sidecar cannot be verified"},
+            )
+            return
+        text_fingerprint = sidecar.get("text_fingerprint")
+        audio_fingerprint = sidecar.get("audio_fingerprint")
+        if not (
+            isinstance(text_fingerprint, str)
+            and _FINGERPRINT_RE.fullmatch(text_fingerprint)
+            and isinstance(audio_fingerprint, str)
+            and _FINGERPRINT_RE.fullmatch(audio_fingerprint)
+        ):
+            self._send_json(
+                200,
+                {"status": "stale", "reason": "alignment fingerprints are missing"},
+            )
+            return
+
+        try:
+            current_text = _book_text_fingerprint(book_path)
+            current_audio = _file_fingerprint(audio_path)
+        except (OSError, UnicodeDecodeError):
+            self._send_error_json(500, "alignment sources could not be fingerprinted")
+            return
+
+        if current_text != text_fingerprint:
+            result = {"status": "stale", "reason": "book text has changed"}
+        elif current_audio != audio_fingerprint:
+            result = {"status": "stale", "reason": "audio has changed"}
+        else:
+            result = {"status": "current", "reason": "source fingerprints match"}
+        self._send_json(200, result)
+
+    def do_POST(self) -> None:
+        if urlsplit(self.path).path != "/api/annotations":
+            self._send_error_json(404, "not found")
+            return
+        provided_token = self.headers.get("X-Reader-Session", "")
+        if not hmac.compare_digest(provided_token, self._config.session_token):
+            self._send_error_json(403, "invalid reader session token")
+            return
+        if self.headers.get_content_type() != "application/json":
+            self._send_error_json(415, "Content-Type must be application/json")
+            return
+
+        content_length = self.headers.get("Content-Length")
+        if content_length is None:
+            self._send_error_json(411, "Content-Length is required")
+            return
+        try:
+            body_length = int(content_length)
+        except ValueError:
+            self._send_error_json(400, "invalid Content-Length")
+            return
+        if body_length < 1:
+            self._send_error_json(400, "request body must not be empty")
+            return
+        if body_length > _MAX_ANNOTATION_BYTES:
+            self._send_error_json(413, "annotation is too large")
+            return
+
+        raw_body = self.rfile.read(body_length)
+        if len(raw_body) != body_length:
+            self._send_error_json(400, "request body ended before Content-Length")
+            return
+        try:
+            payload = json.loads(raw_body)
+            if not isinstance(payload, dict):
+                raise ValueError("annotation payload must be a JSON object")
+            record = AnnotationRecord(**payload)
+        except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as error:
+            self._send_error_json(400, f"invalid annotation: {error}")
+            return
+
+        try:
+            with self._config.write_lock:
+                created = self._save_annotation(record)
+        except PermissionError as error:
+            self._send_error_json(403, str(error))
+            return
+        except FileExistsError:
+            self._send_error_json(409, "annotation ID already has different content")
+            return
+        except OSError:
+            self._send_error_json(500, "annotation could not be saved")
+            return
+
+        self._send_json(
+            201 if created else 200,
+            {"annotation_id": record.annotation_id, "created": created},
+        )
+
+    def _save_annotation(self, record: AnnotationRecord) -> bool:
+        target = self._config.annotation_root / f"{record.annotation_id}.md"
+        if target.is_symlink():
+            raise PermissionError("annotation target must not be a symlink")
+        content = _render_annotation(record)
+        if target.exists():
+            if not target.is_file() or target.read_text(encoding="utf-8") != content:
+                raise FileExistsError("annotation ID already exists with different content")
+            return False
+
+        temporary_path: Optional[Path] = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self._config.annotation_root,
+                prefix=f".{record.annotation_id}.",
+                suffix=".tmp",
+                delete=False,
+            ) as temporary:
+                temporary_path = Path(temporary.name)
+                temporary.write(content)
+                temporary.flush()
+                os.fsync(temporary.fileno())
+            os.replace(temporary_path, target)
+            return True
+        finally:
+            if temporary_path is not None:
+                try:
+                    temporary_path.unlink()
+                except FileNotFoundError:
+                    pass
+
+
+def _render_annotation(record: AnnotationRecord) -> str:
+    values = asdict(record)
+    metadata = (
+        ("annotation_id", record.annotation_id),
+        ("book_ref", record.book_ref),
+        ("session_id", record.session_id),
+        ("chapter", record.chapter),
+        ("quote", record.quote),
+        ("passage_start", record.passage_start),
+        ("passage_end", record.passage_end),
+        ("capture_position", record.capture_position),
+        ("alignment", record.alignment),
+        ("context_before", values["context_before"]),
+        ("context_after", values["context_after"]),
+    )
+    lines = ["---"]
+    for name, value in metadata:
+        lines.append(f"{name}: {json.dumps(value, ensure_ascii=False)}")
+    lines.extend(("---", "", record.body))
+    if not record.body.endswith("\n"):
+        lines.append("")
+    return "\n".join(lines)
+
+
+def create_server(
+    vault_root: Union[str, Path],
+    data_directory: Union[str, Path],
+    static_directory: Union[str, Path],
+    port: int = 0,
+) -> Tuple[ThreadingHTTPServer, str]:
+    """Create a loopback-only reader server and return it with its write token."""
+    root = Path(vault_root).resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("vault_root must be a directory")
+    data_root = _config_directory(root, data_directory, "data directory")
+    static_root = _config_directory(root, static_directory, "static directory")
+    alignment_root = _create_data_directory(root, data_root, "alignments")
+    annotation_root = _create_data_directory(root, data_root, "annotations")
+    token = secrets.token_urlsafe(32)
+    config = _ReaderConfig(
+        root,
+        alignment_root,
+        annotation_root,
+        static_root,
+        token,
+    )
+    handler = functools.partial(_ReaderRequestHandler, config=config)
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    return server, token

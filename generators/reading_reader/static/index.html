@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Synchronized Reader</title>
+    <link rel="stylesheet" href="/reader.css">
+    <script src="/reader.js" defer></script>
+  </head>
+  <body>
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">Local reading session</p>
+        <h1>Synchronized Reader</h1>
+      </div>
+      <p class="privacy-note">Your book, audio, and thoughts stay in this vault.</p>
+    </header>
+
+    <main>
+      <form id="load-form" class="source-form">
+        <label>
+          Markdown book path
+          <input id="book-path" name="book" type="text" placeholder="books/Title.md" required>
+        </label>
+        <label>
+          MP3 audio path
+          <input id="audio-path" name="audio" type="text" placeholder="books/Title.mp3" required>
+        </label>
+        <label>
+          Alignment sidecar path <span class="optional">(optional; relative to alignments)</span>
+          <input id="alignment-path" name="alignment" type="text" placeholder="Title.json">
+        </label>
+        <button class="primary-button" type="submit">Load reader</button>
+      </form>
+
+      <p id="status" class="status" role="status" aria-live="polite">
+        Enter vault-relative book and audio paths to begin.
+      </p>
+
+      <section class="reader-layout" aria-label="Book reader">
+        <nav class="chapter-nav" aria-label="Chapters" id="chapter-nav"></nav>
+        <article class="reading-pane">
+          <div class="reading-heading">
+            <h2>Passages</h2>
+            <p id="mode" class="mode-label">Manual capture</p>
+          </div>
+          <p id="current-passage" class="current-passage">Load a book to show its passages.</p>
+          <div id="paragraphs" class="paragraph-list"></div>
+        </article>
+      </section>
+
+      <section class="capture-panel" aria-labelledby="capture-heading">
+        <h2 id="capture-heading">Listen and capture a thought</h2>
+        <audio id="audio" controls preload="metadata" aria-label="Audiobook playback"></audio>
+        <p id="provenance" class="provenance">Chapter and audio provenance will appear here.</p>
+
+        <div class="manual-range">
+          <p>Select a passage, then confirm its exact audio time range for manual capture.</p>
+          <label>
+            Passage starts at (seconds)
+            <input id="range-start" type="number" min="0" step="0.01" inputmode="decimal">
+          </label>
+          <label>
+            Passage ends at (seconds)
+            <input id="range-end" type="number" min="0" step="0.01" inputmode="decimal">
+          </label>
+          <button id="confirm-range" class="secondary-button" type="button">Confirm time range</button>
+        </div>
+
+        <label for="thought">One thought per annotation</label>
+        <textarea id="thought" rows="4" placeholder="Focus here to pause playback and retain the selected passage."></textarea>
+        <button id="save-thought" class="primary-button" type="button" disabled>Save this thought</button>
+      </section>
+    </main>
+  </body>
+</html>

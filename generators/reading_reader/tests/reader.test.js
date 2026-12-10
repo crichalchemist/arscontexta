@@ -1,0 +1,260 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+
+const {
+  beginCapture,
+  buildAnnotationPayload,
+  mapPlaybackTime,
+  parseBook,
+  selectManualPassage,
+} = require("../static/reader.js");
+
+const markdown = [
+  "---",
+  "title: River",
+  "---",
+  "# Opening",
+  "",
+  "The quiet river bends east.",
+  "",
+  "A heron waits beside the bank.",
+  "",
+  "## Crossing",
+  "",
+  "Footsteps fade into the reeds.",
+].join("\n");
+
+function anchor(chapter, paragraphIndex, quote, start, end, confidence = 0.96) {
+  const paragraph = chapter === "Opening" && paragraphIndex === 0
+    ? "The quiet river bends east."
+    : "";
+  return {
+    chapter,
+    paragraph_index: paragraphIndex,
+    char_start: paragraph.indexOf(quote),
+    char_end: paragraph.indexOf(quote) + quote.length,
+    quote,
+    transcript: quote,
+    start,
+    end,
+    confidence,
+  };
+}
+
+function sidecar(anchors, unmatched = []) {
+  return {
+    schema_version: 1,
+    text_fingerprint: "a".repeat(64),
+    audio_fingerprint: "b".repeat(64),
+    engine: "whisper.cpp",
+    engine_version: "1.9.6-dev",
+    anchors,
+    unmatched,
+  };
+}
+
+test("parses chapter navigation while preserving exact source paragraphs", () => {
+  const book = parseBook(markdown);
+
+  assert.deepEqual(book.chapters.map(({ title }) => title), [
+    "Opening",
+    "Crossing",
+  ]);
+  assert.equal(book.chapters[0].paragraphs[0].text, "The quiet river bends east.");
+  assert.equal(book.chapters[0].paragraphs[1].text, "A heron waits beside the bank.");
+  assert.equal(book.chapters[0].paragraphs[0].sourceStart, markdown.indexOf("The quiet"));
+});
+
+test("maps playback to the anchored passage and exposes chapter and audio provenance", () => {
+  const book = parseBook(markdown);
+  const alignment = sidecar([
+    anchor("Opening", 0, "The", 8.2, 8.5),
+    anchor("Opening", 0, "quiet", 8.5, 8.9),
+    anchor("Opening", 0, "river", 8.9, 9.1),
+    anchor("Opening", 0, "bends", 9.3, 9.5),
+    anchor("Opening", 0, "east", 9.5, 9.8),
+  ]);
+
+  const active = mapPlaybackTime({
+    time: 9.2,
+    book,
+    sidecar: alignment,
+    alignmentStatus: "current",
+  });
+
+  assert.equal(active.state, "automatic");
+  assert.equal(active.passage.chapter, "Opening");
+  assert.equal(active.passage.text, "The quiet river bends east.");
+  assert.equal(active.passage.start, 8.2);
+  assert.equal(active.passage.end, 9.8);
+  assert.equal(active.audioPosition, 9.2);
+});
+
+test("keeps stale and low-confidence alignment visible without treating it as automatic", () => {
+  const book = parseBook(markdown);
+  const lowConfidence = sidecar([
+    anchor("Opening", 0, "river", 4, 5, 0.42),
+    anchor("Opening", 0, "bends", 5, 6, 0.95),
+    anchor("Opening", 0, "east", 6, 7, 0.95),
+  ]);
+
+  const stale = mapPlaybackTime({
+    time: 4.5,
+    book,
+    sidecar: lowConfidence,
+    alignmentStatus: "stale",
+  });
+  const uncertain = mapPlaybackTime({
+    time: 4.5,
+    book,
+    sidecar: lowConfidence,
+    alignmentStatus: "current",
+  });
+
+  assert.equal(stale.state, "stale");
+  assert.equal(stale.passage, null);
+  assert.match(stale.message, /stale/i);
+  assert.equal(uncertain.state, "uncertain");
+  assert.equal(uncertain.passage.text, "The quiet river bends east.");
+  assert.match(uncertain.message, /confidence/i);
+});
+
+test("reports unmatched time spans instead of hiding alignment uncertainty", () => {
+  const result = mapPlaybackTime({
+    time: 30,
+    book: parseBook(markdown),
+    sidecar: sidecar([], [{
+      transcript: "unheard words",
+      start: 29,
+      end: 31,
+      confidence: 0.3,
+      reason: "low-confidence",
+    }]),
+    alignmentStatus: "current",
+  });
+
+  assert.equal(result.state, "unmatched");
+  assert.match(result.message, /unheard words/i);
+});
+
+test("keeps manual capture available without an alignment and rejects mismatched anchors", () => {
+  const book = parseBook(markdown);
+  const manual = mapPlaybackTime({
+    time: 12,
+    book,
+    sidecar: null,
+    alignmentStatus: "unavailable",
+  });
+  const invalid = mapPlaybackTime({
+    time: 9.3,
+    book,
+    sidecar: sidecar([{
+      ...anchor("Opening", 0, "quiet", 9.2, 9.4),
+      char_start: 0,
+    }]),
+    alignmentStatus: "current",
+  });
+
+  assert.equal(manual.state, "manual");
+  assert.equal(invalid.state, "stale");
+  assert.equal(invalid.passage, null);
+});
+
+test("validates Python sidecar character offsets against Unicode source paragraphs", () => {
+  const book = parseBook("# Chapter\n\n🌊 river flows east.\n");
+  const alignment = sidecar([{
+    ...anchor("Chapter", 0, "river", 1, 2),
+    char_start: 2,
+    char_end: 7,
+  }]);
+
+  const active = mapPlaybackTime({
+    time: 1.5,
+    book,
+    sidecar: alignment,
+    alignmentStatus: "current",
+  });
+
+  assert.equal(active.state, "automatic");
+  assert.equal(active.passage.text, "🌊 river flows east.");
+});
+
+test("manual selection and pause-for-typing retain the exact confirmed passage", () => {
+  const book = parseBook(markdown);
+  const paragraph = book.chapters[0].paragraphs[1];
+  const selected = selectManualPassage({}, paragraph, {
+    start: 44,
+    end: 48.5,
+    confirmed: true,
+  });
+  const capture = beginCapture(selected, 46.25);
+
+  assert.equal(capture.mode, "manual");
+  assert.equal(capture.paused, true);
+  assert.equal(capture.capturePosition, 46.25);
+  assert.equal(capture.passage, selected.passage);
+  assert.equal(capture.passage.text, "A heron waits beside the bank.");
+});
+
+test("annotation payload preserves manual source and audio provenance per thought", () => {
+  const book = parseBook(markdown);
+  const selected = selectManualPassage(
+    {},
+    book.chapters[0].paragraphs[1],
+    { start: 44, end: 48.5, confirmed: true },
+  );
+  const capture = beginCapture(selected, 46.25);
+  const payload = buildAnnotationPayload(capture, {
+    body: "The patience of the heron feels deliberate.",
+    bookPath: "books/River.md",
+    sessionId: "session-7",
+    annotationId: "thought-9",
+  });
+
+  assert.deepEqual(payload, {
+    annotation_id: "thought-9",
+    book_ref: "[[River]]",
+    session_id: "session-7",
+    body: "The patience of the heron feels deliberate.",
+    chapter: "Opening",
+    quote: "A heron waits beside the bank.",
+    passage_start: 44,
+    passage_end: 48.5,
+    capture_position: 46.25,
+    alignment: "manual",
+    context_before: ["The quiet river bends east."],
+    context_after: [],
+  });
+});
+
+test("manual capture rejects an unconfirmed range or a position outside it", () => {
+  const paragraph = parseBook(markdown).chapters[0].paragraphs[0];
+  const unconfirmed = selectManualPassage({}, paragraph);
+
+  assert.throws(() => beginCapture(unconfirmed, 10), /confirm.*time range/i);
+  const selected = selectManualPassage(
+    {},
+    paragraph,
+    { start: 11, end: 13, confirmed: true },
+  );
+  assert.throws(() => beginCapture(selected, 14), /within the confirmed passage range/i);
+  assert.throws(() => buildAnnotationPayload({
+    ...selected,
+    capturePosition: 14,
+  }, {
+    body: "Thought",
+    bookPath: "books/River.md",
+    sessionId: "session-7",
+    annotationId: "thought-10",
+  }), /capture position.*passage range/i);
+});
+
+test("uncertain alignment cannot be captured as if it were confirmed automatic mapping", () => {
+  const passage = parseBook(markdown).chapters[0].paragraphs[0];
+  assert.throws(() => beginCapture({
+    mode: "uncertain",
+    passage: { ...passage, start: 8, end: 10 },
+  }, 9), /uncertain alignment.*manual/i);
+});
