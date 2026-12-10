@@ -154,7 +154,7 @@ textarea {
   margin-top: 1.5rem;
 }
 
-.chapter-nav {
+.section-nav {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
@@ -162,7 +162,7 @@ textarea {
   padding-right: 1rem;
 }
 
-.chapter-button,
+.section-button,
 .passage {
   border: 1px solid transparent;
   border-radius: 0.35rem;
@@ -171,12 +171,12 @@ textarea {
   text-align: left;
 }
 
-.chapter-button {
+.section-button {
   padding: 0.55rem 0.65rem;
   font: 0.95rem/1.4 system-ui, sans-serif;
 }
 
-.chapter-button[aria-current="page"] {
+.section-button[aria-current="page"] {
   border-color: var(--line);
   background: var(--surface);
   font-weight: 700;
@@ -308,7 +308,7 @@ textarea {
     grid-template-columns: 1fr;
   }
 
-  .chapter-nav {
+  .section-nav {
     flex-direction: row;
     overflow-x: auto;
     border-right: 0;
@@ -316,7 +316,7 @@ textarea {
     padding: 0 0 0.7rem;
   }
 
-  .chapter-button {
+  .section-button {
     flex: 0 0 auto;
   }
 

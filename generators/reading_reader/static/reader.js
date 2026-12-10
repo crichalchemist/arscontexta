@@ -9,6 +9,16 @@
   const CONFIDENCE_THRESHOLD = 0.65;
   const FINGERPRINT_RE = /^[0-9a-f]{64}$/;
 
+  function headingSlug(title) {
+    const slug = title
+      .normalize("NFKD")
+      .toLowerCase()
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^\p{Letter}\p{Number}]+/gu, "-")
+      .replace(/^-|-$/g, "");
+    return slug || "section";
+  }
+
   function parseBook(markdown) {
     if (typeof markdown !== "string") throw new TypeError("Book content must be text.");
     const lines = markdown.split("\n");
@@ -27,41 +37,71 @@
       if (closing > 0) firstLine = closing + 1;
     }
 
-    const chapters = [];
-    let currentChapter = { title: "Untitled", paragraphs: [] };
+    const sections = [];
+    const slugCounts = new Map();
+    let currentSection = {
+      id: null,
+      title: "Untitled",
+      level: 0,
+      headingStart: null,
+      paragraphs: [],
+      hasHeading: false,
+    };
     let paragraphLines = [];
     let paragraphIndex = 0;
+
+    function assignSectionId(section) {
+      if (section.id) return;
+      const slug = headingSlug(section.title);
+      const occurrence = (slugCounts.get(slug) || 0) + 1;
+      slugCounts.set(slug, occurrence);
+      section.id = `section-${slug}${occurrence > 1 ? `-${occurrence}` : ""}`;
+    }
 
     function flushParagraph() {
       if (!paragraphLines.length) return;
       const text = paragraphLines.map(({ text }) => text).join("\n");
       if (text.trim()) {
+        assignSectionId(currentSection);
         const paragraph = {
-          chapter: currentChapter.title,
+          chapter: currentSection.title,
+          sectionId: currentSection.id,
           paragraphIndex,
           text,
           sourceStart: paragraphLines[0].sourceStart,
           contextBefore: [],
           contextAfter: [],
         };
-        currentChapter.paragraphs.push(paragraph);
+        currentSection.paragraphs.push(paragraph);
         paragraphIndex += 1;
       }
       paragraphLines = [];
     }
 
-    function flushChapter() {
+    function flushSection() {
       flushParagraph();
-      if (currentChapter.paragraphs.length) chapters.push(currentChapter);
+      if (currentSection.hasHeading || currentSection.paragraphs.length) {
+        assignSectionId(currentSection);
+        sections.push(currentSection);
+      }
     }
 
     for (let index = firstLine; index < lines.length; index += 1) {
       const rawLine = lines[index];
       const line = rawLine.replace(/\r$/, "");
-      const heading = /^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
+      const heading = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
       if (heading) {
-        flushChapter();
-        currentChapter = { title: heading[1].trim(), paragraphs: [] };
+        flushSection();
+        const title = heading[2].trim();
+        currentSection = {
+          id: null,
+          title,
+          level: heading[1].length,
+          headingStart: offsets[index],
+          paragraphs: [],
+          hasHeading: true,
+        };
+        assignSectionId(currentSection);
         paragraphIndex = 0;
       } else if (line.trim()) {
         paragraphLines.push({ text: line, sourceStart: offsets[index] });
@@ -69,17 +109,38 @@
         flushParagraph();
       }
     }
-    flushChapter();
+    flushSection();
 
-    for (const chapter of chapters) {
-      chapter.paragraphs.forEach((paragraph, index) => {
-        if (index > 0) paragraph.contextBefore.push(chapter.paragraphs[index - 1].text);
-        if (index + 1 < chapter.paragraphs.length) {
-          paragraph.contextAfter.push(chapter.paragraphs[index + 1].text);
-        }
-      });
+    const titleCounts = new Map();
+    for (const section of sections) {
+      titleCounts.set(section.title, (titleCounts.get(section.title) || 0) + 1);
     }
-    return { chapters };
+    const titleOccurrences = new Map();
+    for (const section of sections) {
+      const occurrence = (titleOccurrences.get(section.title) || 0) + 1;
+      titleOccurrences.set(section.title, occurrence);
+      section.navLabel = titleCounts.get(section.title) > 1
+        ? `${section.title} (${occurrence})`
+        : section.title;
+      for (let index = 0; index < section.paragraphs.length; index += 1) {
+        const paragraph = section.paragraphs[index];
+        paragraph.sectionLabel = section.navLabel;
+        if (index > 0) paragraph.contextBefore.push(section.paragraphs[index - 1].text);
+        if (index + 1 < section.paragraphs.length) {
+          paragraph.contextAfter.push(section.paragraphs[index + 1].text);
+        }
+      }
+    }
+    let sourceOrder = 0;
+    sections.forEach((section, sectionIndex) => {
+      section.index = sectionIndex;
+      section.paragraphs.forEach((paragraph) => {
+        paragraph.sectionIndex = sectionIndex;
+        paragraph.sourceOrder = sourceOrder;
+        sourceOrder += 1;
+      });
+    });
+    return { sections, chapters: sections };
   }
 
   function validSidecar(sidecar, book) {
@@ -124,13 +185,8 @@
       previousStart = anchor.start;
       previousEnd = anchor.end;
       if (book) {
-        const paragraph = findParagraph(book, anchor.chapter, anchor.paragraph_index);
-        if (!paragraph) return false;
-        const sourceCharacters = Array.from(paragraph.text);
-        if (
-          anchor.char_end > sourceCharacters.length ||
-          sourceCharacters.slice(anchor.char_start, anchor.char_end).join("") !== anchor.quote
-        ) return false;
+        const candidates = findParagraphCandidates(book, anchor.chapter, anchor.paragraph_index);
+        if (!candidates.some((paragraph) => anchorMatchesParagraph(anchor, paragraph))) return false;
       }
       return true;
     });
@@ -159,9 +215,67 @@
     return anchorsValid && unmatchedValid;
   }
 
-  function findParagraph(book, chapterName, paragraphIndex) {
-    const chapter = book.chapters.find((candidate) => candidate.title === chapterName);
-    return chapter && chapter.paragraphs[paragraphIndex];
+  function findParagraphCandidates(book, chapterName, paragraphIndex) {
+    return book.sections
+      .filter((section) => section.title === chapterName)
+      .map((section) => section.paragraphs[paragraphIndex])
+      .filter(Boolean);
+  }
+
+  function anchorMatchesParagraph(anchor, paragraph) {
+    const sourceCharacters = Array.from(paragraph.text);
+    return (
+      anchor.char_end <= sourceCharacters.length &&
+      sourceCharacters.slice(anchor.char_start, anchor.char_end).join("") === anchor.quote
+    );
+  }
+
+  function anchorSegments(book, anchors) {
+    const segments = [];
+    let current = [];
+    let currentKey = null;
+    let previousCharacterStart = -1;
+    let previousSourceOrder = -1;
+
+    function finishSegment() {
+      if (!current.length) return;
+      const candidates = findParagraphCandidates(
+        book,
+        current[0].chapter,
+        current[0].paragraph_index,
+      ).filter((paragraph) =>
+        current.every((anchor) => anchorMatchesParagraph(anchor, paragraph)),
+      );
+      const orderedCandidates = candidates.filter(
+        (paragraph) => paragraph.sourceOrder > previousSourceOrder,
+      );
+      const start = Math.min(...current.map((anchor) => anchor.start));
+      const end = Math.max(...current.map((anchor) => anchor.end));
+      const confidence = Math.min(...current.map((anchor) => anchor.confidence));
+      const paragraph = orderedCandidates.length === 1 ? orderedCandidates[0] : null;
+      segments.push({
+        start,
+        end,
+        confidence,
+        paragraph,
+        ambiguous: orderedCandidates.length !== 1,
+      });
+      if (paragraph) previousSourceOrder = paragraph.sourceOrder;
+      current = [];
+    }
+
+    for (const anchor of anchors) {
+      const key = `${anchor.chapter}\u0000${anchor.paragraph_index}`;
+      if (
+        current.length &&
+        (key !== currentKey || anchor.char_start < previousCharacterStart)
+      ) finishSegment();
+      current.push(anchor);
+      currentKey = key;
+      previousCharacterStart = anchor.char_start;
+    }
+    finishSegment();
+    return segments;
   }
 
   function mapPlaybackTime({ time, book, sidecar, alignmentStatus, minConfidence = CONFIDENCE_THRESHOLD }) {
@@ -196,36 +310,28 @@
       };
     }
 
-    const groups = new Map();
-    for (const anchor of sidecar.anchors) {
-      const key = `${anchor.chapter}\u0000${anchor.paragraph_index}`;
-      const group = groups.get(key) || [];
-      group.push(anchor);
-      groups.set(key, group);
-    }
-    const activeGroup = [...groups.values()].find((group) =>
-      time >= group[0].start && time <= group[group.length - 1].end,
+    const activeGroup = anchorSegments(book, sidecar.anchors).find(
+      (group) => time >= group.start && time <= group.end,
     );
     if (activeGroup) {
-      const selected = activeGroup[0];
-      const paragraph = findParagraph(book, selected.chapter, selected.paragraph_index);
-      if (!paragraph) {
-        return { state: "unmatched", passage: null, message: "Anchor does not match a source paragraph." };
+      if (activeGroup.ambiguous || !activeGroup.paragraph) {
+        return {
+          state: "uncertain",
+          passage: null,
+          message: "Repeated section anchors are ambiguous; select a passage manually.",
+        };
       }
-      const start = Math.min(...activeGroup.map((anchor) => anchor.start));
-      const end = Math.max(...activeGroup.map((anchor) => anchor.end));
-      const confidence = Math.min(...activeGroup.map((anchor) => anchor.confidence));
       const passage = {
-        ...paragraph,
-        start,
-        end,
-        confidence,
+        ...activeGroup.paragraph,
+        start: activeGroup.start,
+        end: activeGroup.end,
+        confidence: activeGroup.confidence,
       };
-      if (confidence < minConfidence) {
+      if (activeGroup.confidence < minConfidence) {
         return {
           state: "uncertain",
           passage,
-          message: `Low-confidence alignment (${Math.round(confidence * 100)}%); confirm manually.`,
+          message: `Low-confidence alignment (${Math.round(activeGroup.confidence * 100)}%); confirm manually.`,
         };
       }
       return { state: "automatic", passage, audioPosition: time, message: "Automatic alignment." };
@@ -327,7 +433,7 @@
       audioPath: document.getElementById("audio-path"),
       alignmentPath: document.getElementById("alignment-path"),
       status: document.getElementById("status"),
-      chapterNav: document.getElementById("chapter-nav"),
+      sectionNav: document.getElementById("section-nav"),
       paragraphs: document.getElementById("paragraphs"),
       audio: document.getElementById("audio"),
       provenance: document.getElementById("provenance"),
@@ -347,7 +453,7 @@
     let sessionId = "";
     let selectedState = null;
     let captureState = null;
-    let activeChapter = 0;
+    let activeSection = 0;
     let typingStarted = false;
 
     const say = (message, kind = "info") => {
@@ -364,26 +470,27 @@
     };
     const clear = (node) => node.replaceChildren();
 
-    function renderChapters() {
-      clear(elements.chapterNav);
-      book.chapters.forEach((chapter, index) => {
+    function renderSections() {
+      clear(elements.sectionNav);
+      book.sections.forEach((section, index) => {
         const button = document.createElement("button");
         button.type = "button";
-        button.className = "chapter-button";
-        button.textContent = chapter.title;
-        button.setAttribute("aria-current", index === activeChapter ? "page" : "false");
+        button.id = section.id;
+        button.className = "section-button";
+        button.textContent = section.navLabel;
+        button.setAttribute("aria-current", index === activeSection ? "page" : "false");
         button.addEventListener("click", () => {
-          activeChapter = index;
-          renderChapters();
+          activeSection = index;
+          renderSections();
           renderParagraphs();
         });
-        elements.chapterNav.append(button);
+        elements.sectionNav.append(button);
       });
     }
 
     function describePassage(passage, label) {
       elements.currentPassage.textContent = passage
-        ? `${label}: ${passage.chapter} · ${passage.text}`
+        ? `${label}: ${passage.sectionLabel || passage.chapter} · ${passage.text}`
         : label;
     }
 
@@ -391,11 +498,12 @@
       const audioPosition = Number.isFinite(position) ? `${position.toFixed(2)}s` : "unknown";
       if (state && state.passage) {
         const passage = state.passage;
+        const sectionLabel = passage.sectionLabel || passage.chapter;
         const range = Number.isFinite(passage.start) && Number.isFinite(passage.end)
           ? `${passage.start.toFixed(2)}–${passage.end.toFixed(2)}s`
           : "time range unconfirmed";
         elements.provenance.textContent =
-          `${passage.chapter} · ${range} · audio ${audioPosition} · ${state.mode}`;
+          `${sectionLabel} · ${range} · audio ${audioPosition} · ${state.mode}`;
       } else {
         elements.provenance.textContent =
           `Audio position ${audioPosition} · ${state ? state.state : "manual"}`;
@@ -404,8 +512,8 @@
 
     function renderParagraphs() {
       clear(elements.paragraphs);
-      const chapter = book.chapters[activeChapter];
-      for (const paragraph of chapter.paragraphs) {
+      const section = book.sections[activeSection];
+      for (const paragraph of section.paragraphs) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "passage";
@@ -413,6 +521,7 @@
         button.setAttribute("aria-pressed", Boolean(
           selectedState &&
           selectedState.passage.chapter === paragraph.chapter &&
+          selectedState.passage.sectionId === paragraph.sectionId &&
           selectedState.passage.paragraphIndex === paragraph.paragraphIndex,
         ));
         button.addEventListener("click", () => {
@@ -441,12 +550,12 @@
       if (followPlayback && result.passage && result.state === "automatic") {
         selectedState = { mode: "automatic", passage: result.passage, state: result.state };
         captureState = null;
-        const chapterIndex = book.chapters.findIndex(
-          (chapter) => chapter.title === result.passage.chapter,
+        const sectionIndex = book.sections.findIndex(
+          (candidate) => candidate.id === result.passage.sectionId,
         );
-        if (chapterIndex >= 0 && chapterIndex !== activeChapter) {
-          activeChapter = chapterIndex;
-          renderChapters();
+        if (sectionIndex >= 0 && sectionIndex !== activeSection) {
+          activeSection = sectionIndex;
+          renderSections();
           renderParagraphs();
         } else {
           renderParagraphs();
@@ -512,7 +621,7 @@
         const response = await request(`/api/book?path=${encodeURIComponent(bookPath)}`);
         const payload = await response.json();
         book = parseBook(payload.text);
-        if (!book.chapters.length) throw new Error("No Markdown paragraphs were found.");
+        if (!book.sections.length) throw new Error("No Markdown sections were found.");
         sidecar = null;
         alignmentStatus = "unavailable";
         if (sidecarPath) {
@@ -553,11 +662,11 @@
         }
         elements.audio.src = `/api/audio?path=${encodeURIComponent(audioPath)}`;
         elements.audio.load();
-        activeChapter = 0;
+        activeSection = 0;
         selectedState = null;
         captureState = null;
         typingStarted = false;
-        renderChapters();
+        renderSections();
         renderParagraphs();
         elements.mode.textContent = alignmentStatus === "current"
           ? "Automatic alignment verified"

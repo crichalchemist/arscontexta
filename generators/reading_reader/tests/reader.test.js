@@ -67,6 +67,60 @@ test("parses chapter navigation while preserving exact source paragraphs", () =>
   assert.equal(book.chapters[0].paragraphs[0].sourceStart, markdown.indexOf("The quiet"));
 });
 
+test("parses H2 sections after frontmatter and gives repeated headings stable unique IDs", () => {
+  const source = [
+    "---",
+    "title: Synthetic title",
+    "draft: true",
+    "---",
+    "## Duplicate Label",
+    "",
+    "A complete **synthetic paragraph** continues",
+    "on its next source line with `inline code` intact.",
+    "",
+    "## Duplicate Label",
+    "",
+    "A distinct paragraph belongs to the second section.",
+    "",
+    "## Gamma Segment",
+    "",
+    "The final source paragraph remains readable.",
+  ].join("\n");
+
+  const firstParse = parseBook(source);
+  const secondParse = parseBook(source);
+
+  assert.deepEqual(firstParse.sections.map(({ title }) => title), [
+    "Duplicate Label",
+    "Duplicate Label",
+    "Gamma Segment",
+  ]);
+  assert.deepEqual(firstParse.sections.map(({ id }) => id), [
+    "section-duplicate-label",
+    "section-duplicate-label-2",
+    "section-gamma-segment",
+  ]);
+  assert.deepEqual(firstParse.sections.map(({ id }) => id), secondParse.sections.map(({ id }) => id));
+  assert.deepEqual(firstParse.sections.map(({ navLabel }) => navLabel), [
+    "Duplicate Label (1)",
+    "Duplicate Label (2)",
+    "Gamma Segment",
+  ]);
+  assert.ok(firstParse.sections.every((section) => section.level === 2));
+  assert.equal(
+    firstParse.sections[0].paragraphs[0].text,
+    "A complete **synthetic paragraph** continues\non its next source line with `inline code` intact.",
+  );
+  assert.equal(
+    firstParse.sections[1].paragraphs[0].text,
+    "A distinct paragraph belongs to the second section.",
+  );
+  assert.equal(
+    firstParse.sections.some((section) => section.paragraphs.some((paragraph) => paragraph.text.includes("title: Synthetic title"))),
+    false,
+  );
+});
+
 test("maps playback to the anchored passage and exposes chapter and audio provenance", () => {
   const book = parseBook(markdown);
   const alignment = sidecar([
@@ -179,6 +233,59 @@ test("validates Python sidecar character offsets against Unicode source paragrap
 
   assert.equal(active.state, "automatic");
   assert.equal(active.passage.text, "🌊 river flows east.");
+});
+
+test("maps repeated H2 section titles to distinct source paragraphs when anchors disambiguate them", () => {
+  const firstText = "A copper compass points toward distant hills.";
+  const secondText = "A silver compass rests beside quiet water.";
+  const book = parseBook([
+    "## Duplicate Label",
+    "",
+    firstText,
+    "",
+    "## Duplicate Label",
+    "",
+    secondText,
+  ].join("\n"));
+  const makeAnchors = (text, words, start) => words.map((word, index) => {
+    const charStart = text.indexOf(word);
+    return {
+      chapter: "Duplicate Label",
+      paragraph_index: 0,
+      char_start: charStart,
+      char_end: charStart + word.length,
+      quote: word,
+      transcript: word,
+      start: start + index * 0.4,
+      end: start + index * 0.4 + 0.3,
+      confidence: 0.97,
+    };
+  });
+  const alignment = sidecar([
+    ...makeAnchors(firstText, ["copper", "points", "distant"], 1),
+    ...makeAnchors(secondText, ["silver", "rests", "quiet"], 5),
+  ]);
+  const firstPassage = mapPlaybackTime({
+    time: 1.5,
+    book,
+    sidecar: alignment,
+    alignmentStatus: "current",
+  });
+  const secondPassage = mapPlaybackTime({
+    time: 5.5,
+    book,
+    sidecar: alignment,
+    alignmentStatus: "current",
+  });
+
+  assert.equal(firstPassage.state, "automatic");
+  assert.equal(firstPassage.passage.sectionId, "section-duplicate-label");
+  assert.equal(firstPassage.passage.sectionLabel, "Duplicate Label (1)");
+  assert.equal(firstPassage.passage.text, firstText);
+  assert.equal(secondPassage.state, "automatic");
+  assert.equal(secondPassage.passage.sectionId, "section-duplicate-label-2");
+  assert.equal(secondPassage.passage.sectionLabel, "Duplicate Label (2)");
+  assert.equal(secondPassage.passage.text, secondText);
 });
 
 test("manual selection and pause-for-typing retain the exact confirmed passage", () => {
