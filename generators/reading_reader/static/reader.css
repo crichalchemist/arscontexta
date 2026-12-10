@@ -146,6 +146,99 @@ textarea {
   border-color: var(--green);
 }
 
+.focus-panel {
+  display: grid;
+  gap: 1rem;
+  margin: 1.5rem 0 2rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--surface);
+  padding: clamp(1rem, 4vw, 2rem);
+}
+
+.focus-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.focus-header h2,
+.focus-header .eyebrow {
+  margin-bottom: 0;
+}
+
+.focus-cue-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font: 0.85rem/1.35 system-ui, sans-serif;
+}
+
+.focus-cue-toggle input {
+  width: auto;
+  margin: 0;
+}
+
+.focus-display {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  min-height: clamp(12rem, 32vh, 20rem);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--paper) 75%, var(--surface));
+  padding: 1.25rem;
+  text-align: center;
+}
+
+.focus-mode {
+  margin: 0;
+  color: var(--green);
+  font: 700 0.8rem/1.4 system-ui, sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.focus-display[data-state="manual"] .focus-mode,
+.focus-display[data-state="stale"] .focus-mode,
+.focus-display[data-state="uncertain"] .focus-mode,
+.focus-display[data-state="unmatched"] .focus-mode,
+.focus-display[data-state="gap"] .focus-mode {
+  color: var(--warning);
+}
+
+.focus-word {
+  min-height: 1.15em;
+  margin: 0.35rem 0 0;
+  font: 500 clamp(2.7rem, 10vw, 6rem)/1.1 ui-serif, Georgia, Cambria, "Times New Roman", serif;
+  letter-spacing: -0.035em;
+}
+
+.focus-letter {
+  color: var(--green);
+  text-decoration: underline;
+  text-decoration-thickness: 0.08em;
+  text-underline-offset: 0.12em;
+}
+
+.focus-cue {
+  min-height: 1.4em;
+  margin: 0.4rem 0 0;
+  color: var(--muted);
+  font: 0.9rem/1.4 system-ui, sans-serif;
+}
+
+.focus-message {
+  max-width: 48rem;
+  margin: 0.7rem 0 0;
+  color: var(--muted);
+  font: 0.95rem/1.5 system-ui, sans-serif;
+}
+
+.focus-panel .provenance {
+  margin-top: -0.45rem;
+}
+
 .reader-layout {
   display: grid;
   grid-template-columns: minmax(10rem, 15rem) minmax(0, 1fr);
@@ -304,6 +397,10 @@ textarea {
     grid-template-columns: 1fr;
   }
 
+  .focus-header {
+    align-items: flex-start;
+  }
+
   .reader-layout {
     grid-template-columns: 1fr;
   }
@@ -326,6 +423,12 @@ textarea {
 
   .manual-range .secondary-button {
     grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 420px) {
+  .focus-header {
+    flex-direction: column;
   }
 }
 

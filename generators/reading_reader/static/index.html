@@ -38,12 +38,35 @@
         Enter vault-relative book and audio paths to begin.
       </p>
 
-      <section class="reader-layout" aria-label="Book reader">
+      <section class="focus-panel" aria-labelledby="focus-heading">
+        <div class="focus-header">
+          <div>
+            <p class="eyebrow">Audio-timestamped reading</p>
+            <h2 id="focus-heading">Focus</h2>
+          </div>
+          <label class="focus-cue-toggle">
+            <input id="focal-cue-toggle" type="checkbox" checked>
+            Focal-letter cue
+          </label>
+        </div>
+        <div id="focus-display" class="focus-display" data-state="manual">
+          <p id="focus-mode" class="focus-mode">Unsynchronized · manual page mode</p>
+          <p id="focus-word" class="focus-word" aria-label="No synchronized focus word" aria-live="polite" aria-atomic="true">—</p>
+          <p id="focus-cue" class="focus-cue" aria-hidden="true"></p>
+          <p id="focus-message" class="focus-message">
+            Load a book and verified alignment to enable audio focus. The full page below remains available for manual reading and passage selection.
+          </p>
+        </div>
+        <audio id="audio" controls preload="metadata" aria-label="Audiobook playback"></audio>
+        <p id="provenance" class="provenance">Chapter and audio provenance will appear here.</p>
+      </section>
+
+      <section class="reader-layout" aria-label="Full book context and manual passage selection">
         <nav class="section-nav" aria-label="Sections" id="section-nav"></nav>
         <article class="reading-pane">
           <div class="reading-heading">
-            <h2>Passages</h2>
-            <p id="mode" class="mode-label">Manual capture</p>
+            <h2>Full book context</h2>
+            <p id="mode" class="mode-label">Manual page mode</p>
           </div>
           <p id="current-passage" class="current-passage">Load a book to show its passages.</p>
           <div id="paragraphs" class="paragraph-list"></div>
@@ -51,9 +74,7 @@
       </section>
 
       <section class="capture-panel" aria-labelledby="capture-heading">
-        <h2 id="capture-heading">Listen and capture a thought</h2>
-        <audio id="audio" controls preload="metadata" aria-label="Audiobook playback"></audio>
-        <p id="provenance" class="provenance">Chapter and audio provenance will appear here.</p>
+        <h2 id="capture-heading">Capture a thought</h2>
 
         <div class="manual-range">
           <p>Select a passage, then confirm its exact audio time range for manual capture.</p>

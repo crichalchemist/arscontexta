@@ -7,7 +7,9 @@ const {
   beginCapture,
   buildAnnotationPayload,
   mapPlaybackTime,
+  mapTimeToFocus,
   parseBook,
+  prepareAlignment,
   selectManualPassage,
 } = require("../static/reader.js");
 
@@ -144,6 +146,63 @@ test("maps playback to the anchored passage and exposes chapter and audio proven
   assert.equal(active.passage.start, 8.2);
   assert.equal(active.passage.end, 9.8);
   assert.equal(active.audioPosition, 9.2);
+});
+
+test("maps audio time to the timestamped focus word without a WPM clock", () => {
+  const book = parseBook(markdown);
+  const alignment = sidecar([
+    anchor("Opening", 0, "The", 8.2, 8.5),
+    anchor("Opening", 0, "quiet", 8.5, 8.9),
+    anchor("Opening", 0, "river", 8.9, 9.1),
+    anchor("Opening", 0, "bends", 9.3, 9.5),
+    anchor("Opening", 0, "east", 9.5, 9.8),
+  ]);
+  const prepared = prepareAlignment(book, alignment);
+  const focus = mapTimeToFocus({
+    time: 8.6,
+    book,
+    sidecar: alignment,
+    alignmentStatus: "current",
+    prepared,
+  });
+
+  assert.equal(focus.mode, "automatic");
+  assert.equal(focus.state, "automatic");
+  assert.equal(focus.focus.text, "quiet");
+  assert.equal(focus.focus.start, 8.5);
+  assert.equal(focus.focus.end, 8.9);
+  assert.equal(focus.audioPosition, 8.6);
+});
+
+test("uses visible manual page mode when focus alignment is missing, stale, uncertain, or between anchors", () => {
+  const book = parseBook(markdown);
+  const alignment = sidecar([
+    anchor("Opening", 0, "river", 4, 5, 0.42),
+    anchor("Opening", 0, "bends", 5, 6, 0.95),
+    anchor("Opening", 0, "east", 6, 7, 0.95),
+  ]);
+  const cases = [
+    { time: 4.5, sidecar: null, alignmentStatus: "unavailable", state: "manual" },
+    { time: 4.5, sidecar: alignment, alignmentStatus: "stale", state: "stale" },
+    { time: 4.5, sidecar: alignment, alignmentStatus: "current", state: "uncertain" },
+    {
+      time: 6.5,
+      sidecar: sidecar([
+        anchor("Opening", 0, "river", 6, 6.2),
+        anchor("Opening", 0, "bends", 6.8, 7),
+      ]),
+      alignmentStatus: "current",
+      state: "gap",
+    },
+  ];
+
+  for (const scenario of cases) {
+    const result = mapTimeToFocus({ book, ...scenario });
+    assert.equal(result.state, scenario.state);
+    assert.equal(result.mode, "manual");
+    assert.equal(result.focus, null);
+    assert.match(result.message, /manual|stale|confidence|word/i);
+  }
 });
 
 test("keeps stale and low-confidence alignment visible without treating it as automatic", () => {

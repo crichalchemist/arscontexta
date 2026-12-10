@@ -259,6 +259,7 @@
         confidence,
         paragraph,
         ambiguous: orderedCandidates.length !== 1,
+        anchors: current,
       });
       if (paragraph) previousSourceOrder = paragraph.sourceOrder;
       current = [];
@@ -278,7 +279,43 @@
     return segments;
   }
 
-  function mapPlaybackTime({ time, book, sidecar, alignmentStatus, minConfidence = CONFIDENCE_THRESHOLD }) {
+  function prepareAlignment(book, sidecar) {
+    const valid = validSidecar(sidecar, book);
+    return {
+      book,
+      sidecar,
+      valid,
+      segments: valid ? anchorSegments(book, sidecar.anchors) : [],
+      unmatched: valid ? sidecar.unmatched : [],
+    };
+  }
+
+  function findContainingRange(ranges, time) {
+    let low = 0;
+    let high = ranges.length - 1;
+    let candidateIndex = -1;
+    while (low <= high) {
+      const middle = Math.floor((low + high) / 2);
+      if (ranges[middle].start <= time) {
+        candidateIndex = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    if (candidateIndex < 0) return null;
+    const candidate = ranges[candidateIndex];
+    return time <= candidate.end ? candidate : null;
+  }
+
+  function mapPlaybackTime({
+    time,
+    book,
+    sidecar,
+    alignmentStatus,
+    minConfidence = CONFIDENCE_THRESHOLD,
+    prepared,
+  }) {
     if (!Number.isFinite(time) || time < 0) {
       return { state: "unmatched", passage: null, message: "Audio position is unavailable." };
     }
@@ -294,13 +331,14 @@
           : "Alignment could not be verified; automatic passage mapping is disabled.",
       };
     }
-    if (!validSidecar(sidecar, book)) {
+    const alignment = prepared && prepared.book === book && prepared.sidecar === sidecar
+      ? prepared
+      : prepareAlignment(book, sidecar);
+    if (!alignment.valid) {
       return { state: "stale", passage: null, message: "Alignment sidecar is invalid or unverifiable." };
     }
 
-    const unmatched = sidecar.unmatched.find(
-      (span) => time >= span.start && time <= span.end,
-    );
+    const unmatched = findContainingRange(alignment.unmatched, time);
     if (unmatched) {
       return {
         state: "unmatched",
@@ -310,9 +348,7 @@
       };
     }
 
-    const activeGroup = anchorSegments(book, sidecar.anchors).find(
-      (group) => time >= group.start && time <= group.end,
-    );
+    const activeGroup = findContainingRange(alignment.segments, time);
     if (activeGroup) {
       if (activeGroup.ambiguous || !activeGroup.paragraph) {
         return {
@@ -337,6 +373,59 @@
       return { state: "automatic", passage, audioPosition: time, message: "Automatic alignment." };
     }
     return { state: "unmatched", passage: null, message: "No confirmed passage at this audio position." };
+  }
+
+  function mapTimeToFocus(options) {
+    const { time, book, sidecar, alignmentStatus, minConfidence = CONFIDENCE_THRESHOLD, prepared } = options;
+    const passageResult = mapPlaybackTime({
+      time,
+      book,
+      sidecar,
+      alignmentStatus,
+      minConfidence,
+      prepared,
+    });
+    if (passageResult.state !== "automatic") {
+      return {
+        ...passageResult,
+        mode: "manual",
+        focus: null,
+      };
+    }
+
+    const alignment = prepared && prepared.book === book && prepared.sidecar === sidecar
+      ? prepared
+      : prepareAlignment(book, sidecar);
+    const segment = findContainingRange(alignment.segments, time);
+    const anchor = segment && findContainingRange(segment.anchors, time);
+    if (!anchor || anchor.confidence < minConfidence) {
+      return {
+        state: "gap",
+        mode: "manual",
+        passage: passageResult.passage,
+        focus: null,
+        message: "No confirmed word at this audio position; manual page mode remains available.",
+      };
+    }
+
+    return {
+      state: "automatic",
+      mode: "automatic",
+      passage: passageResult.passage,
+      audioPosition: time,
+      focus: {
+        text: anchor.quote,
+        start: anchor.start,
+        end: anchor.end,
+        confidence: anchor.confidence,
+        chapter: anchor.chapter,
+        sectionId: passageResult.passage.sectionId,
+        paragraphIndex: anchor.paragraph_index,
+        charStart: anchor.char_start,
+        charEnd: anchor.char_end,
+      },
+      message: "Audio-timestamped focus word.",
+    };
   }
 
   function selectManualPassage(state, paragraph, timeRange) {
@@ -433,6 +522,12 @@
       audioPath: document.getElementById("audio-path"),
       alignmentPath: document.getElementById("alignment-path"),
       status: document.getElementById("status"),
+      focusDisplay: document.getElementById("focus-display"),
+      focusMode: document.getElementById("focus-mode"),
+      focusWord: document.getElementById("focus-word"),
+      focusCue: document.getElementById("focus-cue"),
+      focalCueToggle: document.getElementById("focal-cue-toggle"),
+      focusMessage: document.getElementById("focus-message"),
       sectionNav: document.getElementById("section-nav"),
       paragraphs: document.getElementById("paragraphs"),
       audio: document.getElementById("audio"),
@@ -447,6 +542,7 @@
     };
     let book;
     let sidecar = null;
+    let preparedAlignment = null;
     let alignmentStatus = "unavailable";
     let bookPath = "";
     let token = "";
@@ -455,6 +551,11 @@
     let captureState = null;
     let activeSection = 0;
     let typingStarted = false;
+    let lastFocusResult = {
+      state: "manual",
+      mode: "manual",
+      message: "Load a book and verified alignment to enable audio focus.",
+    };
 
     const say = (message, kind = "info") => {
       elements.status.textContent = message;
@@ -469,6 +570,69 @@
       return response;
     };
     const clear = (node) => node.replaceChildren();
+
+    function renderFocus(result) {
+      lastFocusResult = result;
+      const state = result.mode === "automatic" ? "automatic" : result.state;
+      elements.focusDisplay.dataset.state = state;
+      elements.focusMode.textContent = result.mode === "automatic"
+        ? "Audio-synchronized · automatic"
+        : state === "stale"
+          ? "Unsynchronized · stale alignment"
+          : state === "uncertain"
+            ? "Unsynchronized · uncertain alignment"
+            : state === "unmatched"
+              ? "Unsynchronized · no confirmed passage"
+              : state === "gap"
+                ? "Unsynchronized · no word timestamp"
+                : "Unsynchronized · manual page mode";
+
+      clear(elements.focusWord);
+      clear(elements.focusCue);
+      if (result.mode === "automatic" && result.focus) {
+        const letters = Array.from(result.focus.text);
+        const focalIndex = Math.floor((letters.length - 1) / 2);
+        elements.focusWord.setAttribute("aria-label", result.focus.text);
+        if (elements.focalCueToggle.checked && letters.length > 1) {
+          elements.focusWord.append(
+            document.createTextNode(letters.slice(0, focalIndex).join("")),
+          );
+          const focalLetter = document.createElement("span");
+          focalLetter.className = "focus-letter";
+          focalLetter.textContent = letters[focalIndex];
+          elements.focusWord.append(focalLetter);
+          elements.focusWord.append(
+            document.createTextNode(letters.slice(focalIndex + 1).join("")),
+          );
+          elements.focusCue.textContent = "Focal letter";
+        } else {
+          elements.focusWord.textContent = result.focus.text;
+        }
+        elements.focusMessage.textContent =
+          `${result.passage.sectionLabel || result.passage.chapter} · audio ${result.audioPosition.toFixed(2)}s`;
+        elements.mode.textContent = "Automatic passage mapping · manual selection available";
+        elements.mode.classList.remove("warning");
+      } else {
+        elements.focusWord.textContent = "—";
+        elements.focusWord.setAttribute("aria-label", "No synchronized focus word");
+        elements.focusMessage.textContent =
+          `${result.message} The full page below remains available for reading and manual passage selection.`;
+        const pageMode = state === "stale"
+          ? "Manual page mode · stale alignment"
+          : state === "uncertain"
+            ? "Manual page mode · uncertain alignment"
+            : state === "gap"
+              ? "Manual page mode · no word timestamp"
+              : state === "unmatched"
+                ? "Manual page mode · unmatched audio"
+                : "Manual page mode";
+        elements.mode.textContent = pageMode;
+        elements.mode.classList.toggle(
+          "warning",
+          ["stale", "uncertain", "gap", "unmatched"].includes(state),
+        );
+      }
+    }
 
     function renderSections() {
       clear(elements.sectionNav);
@@ -520,6 +684,7 @@
         button.textContent = paragraph.text;
         button.setAttribute("aria-pressed", Boolean(
           selectedState &&
+          selectedState.passage &&
           selectedState.passage.chapter === paragraph.chapter &&
           selectedState.passage.sectionId === paragraph.sectionId &&
           selectedState.passage.paragraphIndex === paragraph.paragraphIndex,
@@ -529,7 +694,11 @@
           captureState = null;
           elements.rangeStart.value = "";
           elements.rangeEnd.value = "";
-          elements.mode.textContent = "Manual passage selected — confirm start and end times.";
+          renderFocus({
+            mode: "manual",
+            state: "manual",
+            message: "Manual passage selected; audio-word focus is intentionally unsynchronized. Confirm its time range below.",
+          });
           describePassage(paragraph, "Selected passage");
           updateProvenance(selectedState, elements.audio.currentTime || 0);
           renderParagraphs();
@@ -540,14 +709,45 @@
 
     function acceptMappedTime() {
       if (!book || !elements.audio) return;
+      if (typingStarted && selectedState && selectedState.mode === "automatic") {
+        renderFocus(mapTimeToFocus({
+          time: elements.audio.currentTime || 0,
+          book,
+          sidecar,
+          alignmentStatus,
+          prepared: preparedAlignment,
+        }));
+        updateProvenance(selectedState, elements.audio.currentTime || 0);
+        return;
+      }
+      const followPlayback = !typingStarted && (!selectedState || selectedState.mode !== "manual");
+      if (!followPlayback) {
+        renderFocus({
+          mode: "manual",
+          state: "manual",
+          message: typingStarted
+            ? "Playback is paused for thought capture; the retained passage remains the capture anchor."
+            : "A manual passage is selected; audio-word focus is intentionally unsynchronized.",
+        });
+        updateProvenance(selectedState, elements.audio.currentTime || 0);
+        return;
+      }
+      const focusResult = mapTimeToFocus({
+        time: elements.audio.currentTime || 0,
+        book,
+        sidecar,
+        alignmentStatus,
+        prepared: preparedAlignment,
+      });
+      renderFocus(focusResult);
       const result = mapPlaybackTime({
         time: elements.audio.currentTime || 0,
         book,
         sidecar,
         alignmentStatus,
+        prepared: preparedAlignment,
       });
-      const followPlayback = !typingStarted && (!selectedState || selectedState.mode !== "manual");
-      if (followPlayback && result.passage && result.state === "automatic") {
+      if (result.passage && result.state === "automatic") {
         selectedState = { mode: "automatic", passage: result.passage, state: result.state };
         captureState = null;
         const sectionIndex = book.sections.findIndex(
@@ -561,23 +761,14 @@
           renderParagraphs();
         }
         describePassage(result.passage, "Now reading");
-        elements.mode.textContent = "Automatic alignment";
-        elements.mode.classList.remove("warning");
         say("Source fingerprints match; automatic alignment is active.", "info");
-      } else if (followPlayback && result.state === "uncertain") {
+      } else if (result.state === "uncertain") {
         selectedState = { mode: "uncertain", passage: result.passage, state: result.state };
         describePassage(result.passage, "Uncertain passage");
-        elements.mode.textContent = result.message;
-        elements.mode.classList.add("warning");
         say(result.message, "warning");
-      } else if (followPlayback && result.state !== "automatic") {
+      } else if (result.state !== "automatic") {
         if (!selectedState || selectedState.mode !== "manual") selectedState = null;
         describePassage(null, result.message);
-        elements.mode.textContent = result.message;
-        elements.mode.classList.toggle(
-          "warning",
-          result.state === "stale" || result.state === "unmatched",
-        );
         if (result.state === "stale" || result.state === "unmatched") {
           say(result.message, "warning");
         } else if (result.state === "manual") {
@@ -660,6 +851,7 @@
         } else {
           say("Manual mode: no alignment sidecar selected. Confirm a time range for each passage.", "info");
         }
+        preparedAlignment = prepareAlignment(book, sidecar);
         elements.audio.src = `/api/audio?path=${encodeURIComponent(audioPath)}`;
         elements.audio.load();
         activeSection = 0;
@@ -668,10 +860,7 @@
         typingStarted = false;
         renderSections();
         renderParagraphs();
-        elements.mode.textContent = alignmentStatus === "current"
-          ? "Automatic alignment verified"
-          : "Manual capture";
-        elements.mode.classList.toggle("warning", alignmentStatus === "stale");
+        acceptMappedTime();
       } catch (error) {
         say(error.message, "error");
       }
@@ -679,6 +868,7 @@
 
     elements.audio.addEventListener("timeupdate", acceptMappedTime);
     elements.audio.addEventListener("seeked", acceptMappedTime);
+    elements.focalCueToggle.addEventListener("change", () => renderFocus(lastFocusResult));
     elements.thought.addEventListener("focus", startTypingCapture);
     elements.thought.addEventListener("input", () => {
       elements.saveThought.disabled = !elements.thought.value.trim() || !captureState;
@@ -747,8 +937,10 @@
     beginCapture,
     buildAnnotationPayload,
     mapPlaybackTime,
+    mapTimeToFocus,
     mount,
     parseBook,
+    prepareAlignment,
     selectManualPassage,
     validSidecar,
   };
