@@ -49,8 +49,10 @@ silently matches zero tasks is the failure mode this whole file exists to end.
 Prints the number of blocks changed to stdout.
 """
 import argparse
+import json
 import re
 import sys
+from pathlib import Path
 
 import yaml
 
@@ -58,6 +60,13 @@ BLOCK_RE = re.compile(r"^- ")
 KEY_RE = re.compile(r"^  ([^\s-][^:]*):")       # indent-2 key, never a "- " list item
 BLOCK_KEY_RE = re.compile(r"^- ([^\s-][^:]*):")  # the block's FIRST field rides the "- " line
 NEXT_KEY_RE = re.compile(r"^  [^\s-]")           # boundary: next indent-2 key
+_CLAIM_MARKER_RE = re.compile(
+    r"^(?:claim: |type: enrichment|# [Cc]laim[ -][0-9]+|# Enrichment [0-9]+)",
+    re.MULTILINE,
+)
+_CLAIM_FILENAME_RE = re.compile(r"-([0-9]{3,})\.md$")
+_QUEUE_FILENAME_RE = re.compile(r"-([0-9]{3,})\.md")
+_RESERVATION_RE = re.compile(r"next_claim_start[\"']?\s*:\s*([0-9]+)")
 
 
 def scalar(value):
@@ -105,6 +114,156 @@ def get_field(lines, start, end, key):
     return loaded.get(key) if isinstance(loaded, dict) else None
 
 
+def _ops_root(queue_file):
+    resolved = Path(queue_file).resolve(strict=True)
+    for parent in resolved.parents:
+        if parent.name == "ops":
+            return parent
+    raise ValueError(f"queue file is not under an ops directory: {queue_file}")
+
+
+def _queue_sources(ops):
+    sources = []
+    try:
+        entries = list(ops.iterdir())
+    except OSError as error:
+        raise RuntimeError(f"cannot scan queue directory {ops}: {error}") from error
+    for entry in entries:
+        if entry.is_file() and not entry.is_symlink():
+            candidates = [entry]
+        elif entry.is_dir() and not entry.is_symlink():
+            try:
+                candidates = list(entry.iterdir())
+            except OSError as error:
+                raise RuntimeError(f"cannot scan queue directory {entry}: {error}") from error
+        else:
+            continue
+        for candidate in candidates:
+            if (
+                candidate.is_file()
+                and not candidate.is_symlink()
+                and candidate.name.startswith("queue")
+                and candidate.suffix.lower() in {".yaml", ".yml", ".json"}
+            ):
+                sources.append(candidate)
+    return sources
+
+
+def _next_claim_start(queue_file):
+    ops = _ops_root(queue_file)
+    queue_sources = set(_queue_sources(ops))
+    queue_sources.add(Path(queue_file).resolve(strict=True))
+    queue_max = 0
+    reserved_max = 0
+    for source in queue_sources:
+        try:
+            content = source.read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            raise RuntimeError(f"cannot read queue reservation source {source}: {error}") from error
+        queue_max = max(
+            [queue_max]
+            + [int(match.group(1)) for match in _QUEUE_FILENAME_RE.finditer(content)]
+        )
+        reserved_max = max(
+            [reserved_max]
+            + [int(match.group(1)) for match in _RESERVATION_RE.finditer(content)]
+        )
+
+    file_max = 0
+    issued_directory = ops / "queue"
+    if issued_directory.is_dir():
+        try:
+            issued_files = issued_directory.rglob("*.md")
+            for path in issued_files:
+                if path.is_symlink() or not path.is_file():
+                    continue
+                match = _CLAIM_FILENAME_RE.search(path.name)
+                if match is None:
+                    continue
+                try:
+                    content = path.read_text(encoding="utf-8", errors="replace")
+                except OSError as error:
+                    raise RuntimeError(f"cannot read issued claim file {path}: {error}") from error
+                if _CLAIM_MARKER_RE.search(content):
+                    file_max = max(file_max, int(match.group(1)))
+        except OSError as error:
+            raise RuntimeError(f"cannot scan issued claim files under {issued_directory}: {error}") from error
+
+    consumed_max = max(file_max, queue_max)
+    reserved_floor = reserved_max + 51 if reserved_max else 1
+    return max(consumed_max + 1, reserved_floor)
+
+
+def _claim_number(value, task_id):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        sys.exit(f"error: queue_edit: task {task_id!r} has no valid next_claim_start")
+    if isinstance(value, bool) or number < 1:
+        sys.exit(f"error: queue_edit: task {task_id!r} has no valid next_claim_start")
+    return number
+
+
+def _handoff_report(task_id, task, added):
+    return {
+        "id": task_id,
+        "file": task.get("file"),
+        "created": task.get("created"),
+        "next_claim_start": task.get("next_claim_start"),
+        "added": added,
+    }
+
+
+def _add_json_task(queue_file, text, pairs):
+    try:
+        queue = json.loads(text)
+    except json.JSONDecodeError as error:
+        sys.exit(f"error: queue_edit: invalid JSON queue: {error}")
+    if not isinstance(queue, dict) or not isinstance(queue.get("tasks"), list):
+        sys.exit("error: queue_edit: JSON queue must contain a .tasks array")
+
+    keys = [key for key, _ in pairs]
+    if len(keys) != len(set(keys)):
+        sys.exit("error: queue_edit: task fields must be unique")
+    if "id" not in keys:
+        sys.exit("error: queue_edit: --add-task-if-absent requires an id field")
+    task_values = dict(pairs)
+    task_id = task_values["id"]
+    reservation_requested = task_values.get("next_claim_start") == "reserve"
+    matching = [
+        task for task in queue["tasks"]
+        if isinstance(task, dict) and str(task.get("id")) == task_id
+    ]
+    if len(matching) > 1:
+        sys.exit(f"error: queue_edit: task ID collision: {task_id!r} occurs more than once")
+
+    if matching:
+        task = matching[0]
+        for key, expected in pairs:
+            if key in {"status", "created"} or (
+                key == "next_claim_start" and reservation_requested
+            ):
+                continue
+            if str(task.get(key)) != str(expected):
+                sys.exit(
+                    f"error: queue_edit: task ID collision for {task_id!r}: "
+                    f"field {key!r} differs"
+                )
+        if reservation_requested:
+            task["next_claim_start"] = _claim_number(
+                task.get("next_claim_start"), task_id
+            )
+        report = _handoff_report(task_id, task, False)
+    else:
+        if reservation_requested:
+            task_values["next_claim_start"] = _next_claim_start(queue_file)
+        task = task_values
+        queue["tasks"].append(task)
+        report = _handoff_report(task_id, task, True)
+
+    return json.dumps(queue, ensure_ascii=False, indent=2) + "\n", report
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("file")
@@ -127,9 +286,25 @@ def main():
     text = open(a.file, encoding="utf-8").read()
     trailing_nl = text.endswith("\n")
     lines = text.splitlines()
+    handoff_report = None
 
     if a.add_task and a.add_task_if_absent:
         sys.exit("error: queue_edit: choose only one add-task option")
+
+    if a.add_task_if_absent is not None and Path(a.file).suffix.lower() == ".json":
+        pairs = kv(a.add_task_if_absent)
+        updated, report = _add_json_task(Path(a.file), text, pairs)
+        sys.stdout.write(updated)
+        if dict(pairs).get("next_claim_start") == "reserve":
+            print(
+                "queue_edit: handoff " + json.dumps(report, ensure_ascii=False),
+                file=sys.stderr,
+            )
+        elif report["added"]:
+            print("queue_edit: task added", file=sys.stderr)
+        else:
+            print("queue_edit: task already present", file=sys.stderr)
+        return
 
     if a.add_task or a.add_task_if_absent:
         idempotent = a.add_task_if_absent is not None
@@ -139,6 +314,9 @@ def main():
             sys.exit("error: queue_edit: task fields must be unique")
         if idempotent and "id" not in keys:
             sys.exit("error: queue_edit: --add-task-if-absent requires an id field")
+        reservation_requested = (
+            idempotent and dict(pairs).get("next_claim_start") == "reserve"
+        )
         already_present = False
         if idempotent:
             task_id = dict(pairs)["id"]
@@ -155,7 +333,9 @@ def main():
             if matching:
                 start, end = matching[0]
                 for key, expected in pairs:
-                    if key in {"status", "created"}:
+                    if key in {"status", "created"} or (
+                        key == "next_claim_start" and reservation_requested
+                    ):
                         continue
                     actual = get_field(lines, start, end, key)
                     if str(actual) != expected:
@@ -164,8 +344,33 @@ def main():
                             f"field {key!r} differs"
                         )
                 already_present = True
-        new = [f"- {pairs[0][0]}: {scalar(pairs[0][1])}"]
-        new += [f"  {k}: {scalar(v)}" for k, v in pairs[1:]]
+                if reservation_requested:
+                    existing_task = {
+                        key: get_field(lines, start, end, key)
+                        for key, _ in pairs
+                    }
+                    existing_task["next_claim_start"] = _claim_number(
+                        existing_task.get("next_claim_start"), task_id
+                    )
+                    handoff_report = _handoff_report(task_id, existing_task, False)
+            elif reservation_requested:
+                reserved_start = _next_claim_start(Path(a.file))
+                pairs = [
+                    (key, reserved_start if key == "next_claim_start" else value)
+                    for key, value in pairs
+                ]
+                task_values = dict(pairs)
+                handoff_report = _handoff_report(
+                    task_id, task_values, True
+                )
+        new = [
+            f"- {pairs[0][0]}: "
+            f"{pairs[0][1] if isinstance(pairs[0][1], int) else scalar(pairs[0][1])}"
+        ]
+        new += [
+            f"  {k}: {v if isinstance(v, int) else scalar(v)}"
+            for k, v in pairs[1:]
+        ]
         if already_present:
             changed = 1
         else:
@@ -206,7 +411,12 @@ def main():
     sys.stdout.write("\n".join(lines) + ("\n" if trailing_nl else ""))
     # Report the match count: a write matching more tasks than intended is as much a
     # defect as one matching none, and only the caller knows which number is right.
-    if a.add_task_if_absent and already_present:
+    if handoff_report is not None:
+        print(
+            "queue_edit: handoff " + json.dumps(handoff_report, ensure_ascii=False),
+            file=sys.stderr,
+        )
+    elif a.add_task_if_absent and already_present:
         print("queue_edit: task already present", file=sys.stderr)
     elif a.add_task_if_absent:
         print("queue_edit: task added", file=sys.stderr)

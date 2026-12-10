@@ -24,39 +24,6 @@ _QUEUE_SEARCH_ORDER = (
     "ops/queue/queue.yaml",
     "ops/queue/queue.json",
 )
-_JSON_ADD_FILTER = """
-if (.tasks | type) != "array" then
-  error("queue must contain a .tasks array")
-else
-  (.tasks | map(select(.id == $task.id))) as $existing
-  | if ($existing | length) == 0 then
-      .tasks += [$task]
-    elif ($existing | length) == 1
-      and all($immutable_keys[]; . as $key | $existing[0][$key] == $task[$key]) then
-      .
-    else
-      error("queue task ID collision: " + $task.id)
-    end
-end
-""".strip()
-_IMMUTABLE_TASK_FIELDS = (
-    "id",
-    "type",
-    "source",
-    "file",
-    "annotation_path",
-    "book_ref",
-    "chapter",
-    "quote",
-    "audio_path",
-    "passage_start",
-    "passage_end",
-    "capture_position",
-    "alignment",
-    "session_id",
-)
-
-
 @dataclass(frozen=True)
 class ReadingAnnotation:
     annotation_id: str
@@ -309,8 +276,10 @@ def _queue_task(annotation: ReadingAnnotation, created: str) -> dict[str, str]:
         "type": "extract",
         "status": "pending",
         "source": annotation.path,
-        "file": annotation.path,
+        "file": f"{task_id}.md",
         "created": created,
+        "next_claim_start": "reserve",
+        "batch": annotation.session_id,
         "annotation_path": annotation.path,
         "book_ref": annotation.book_ref,
         "chapter": annotation.chapter,
@@ -324,50 +293,154 @@ def _queue_task(annotation: ReadingAnnotation, created: str) -> dict[str, str]:
     }
 
 
+def _task_file_content(
+    task: dict[str, str], next_claim_start: int, thought: str
+) -> str:
+    metadata = {
+        key: (next_claim_start if key == "next_claim_start" else value)
+        for key, value in task.items()
+        if key not in {"status", "file", "passage_start", "passage_end", "capture_position"}
+    }
+    metadata["annotation_id"] = task["id"].removeprefix("reading-annotation-")
+    metadata["passage_start"] = task["passage_start"]
+    metadata["passage_end"] = task["passage_end"]
+    metadata["capture_position"] = task["capture_position"]
+    rendered_metadata = yaml.safe_dump(
+        metadata, sort_keys=False, allow_unicode=True
+    ).rstrip()
+    return (
+        f"---\n{rendered_metadata}\n---\n\n"
+        f"# Extract knowledge from reading annotation {metadata['annotation_id']}\n\n"
+        "## Source\n"
+        f"Annotation: {task['annotation_path']}\n"
+        f"Book: {task['book_ref']}\n"
+        f"Chapter: {task['chapter']}\n"
+        f"Quote: {task['quote']}\n"
+        f"Audio: {task['audio_path']}\n"
+        "Passage: "
+        f"{task['passage_start']}-{task['passage_end']}; "
+        f"capture {task['capture_position']}\n"
+        f"Alignment: {task['alignment']}\n"
+        f"Session: {task['session_id']}\n\n"
+        "## Reading thought\n"
+        f"{thought}\n\n"
+        "## Scope\n"
+        "Extract knowledge only from this individual reviewed thought, keep its "
+        "source annotation and quoted passage traceable, and do not modify the "
+        "book or audio source.\n\n"
+        "## Execution Notes\n"
+        "(filled by /reduce)\n\n"
+        "## Outputs\n"
+        "(filled by /reduce)\n"
+    )
+
+
+def _task_file_matches(path: Path, task: dict[str, str]) -> Optional[int]:
+    if path.is_symlink() or not path.is_file():
+        return None
+    content = path.read_text(encoding="utf-8")
+    frontmatter, _ = _split_frontmatter(content, path)
+    try:
+        metadata = yaml.safe_load("\n".join(frontmatter.splitlines()[1:-1]))
+    except yaml.YAMLError as error:
+        raise RuntimeError(f"task file identity collision at {path}: invalid YAML") from error
+    expected = {
+        key: value
+        for key, value in task.items()
+        if key not in {"status", "file", "created", "next_claim_start", "thought"}
+    }
+    expected["annotation_id"] = task["id"].removeprefix("reading-annotation-")
+    if not isinstance(metadata, dict) or any(
+        str(metadata.get(key)) != str(value) for key, value in expected.items()
+    ):
+        raise RuntimeError(f"task file identity collision at {path}")
+    try:
+        reservation = int(metadata.get("next_claim_start"))
+    except (TypeError, ValueError) as error:
+        raise RuntimeError(f"task file identity collision at {path}: invalid reservation") from error
+    if reservation < 1:
+        raise RuntimeError(f"task file identity collision at {path}: invalid reservation")
+    return reservation
+
+
+def _queue_has_task(queue_file: Path, task_id: str) -> bool:
+    content = queue_file.read_text(encoding="utf-8")
+    if queue_file.suffix.lower() == ".json":
+        try:
+            data = json.loads(content)
+        except json.JSONDecodeError as error:
+            raise RuntimeError(f"invalid JSON queue {queue_file}: {error}") from error
+        tasks = data.get("tasks") if isinstance(data, dict) else None
+    else:
+        try:
+            tasks = yaml.safe_load(content)
+        except yaml.YAMLError as error:
+            raise RuntimeError(f"invalid YAML queue {queue_file}: {error}") from error
+    if not isinstance(tasks, list):
+        raise RuntimeError(f"queue {queue_file} does not contain a task list")
+    matches = [
+        task for task in tasks
+        if isinstance(task, dict) and str(task.get("id")) == task_id
+    ]
+    if len(matches) > 1:
+        raise RuntimeError(f"queue task ID collision: {task_id!r} occurs more than once")
+    return bool(matches)
+
+
+def _write_task_file(path: Path, content: str, task: dict[str, str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except FileExistsError:
+        _task_file_matches(path, task)
+        return
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def _queue_yaml_task(
     queue_library: Path, queue_file: Path, task: dict[str, str]
-) -> None:
+) -> dict:
     command = [
         "bash",
         "-c",
         'library=$1; queue=$2; shift 2; . "$library"; '
-        'queue_yaml "$queue" --add-task-if-absent "$@"',
+        'queue_add_task "$queue" --add-task-if-absent "$@"',
         "reading-session",
         str(queue_library),
         str(queue_file),
         *(f"{key}={value}" for key, value in task.items()),
     ]
-    _run_queue_command(command)
+    return _run_queue_command(command)
 
 
 def _queue_json_task(
     queue_library: Path, queue_file: Path, task: dict[str, str]
-) -> None:
-    immutable_keys = [key for key in _IMMUTABLE_TASK_FIELDS]
-    command = [
-        "bash",
-        "-c",
-        'library=$1; queue=$2; filter=$3; task=$4; fields=$5; '
-        '. "$library"; '
-        'queue_edit "$filter" "$queue" --argjson task "$task" '
-        '--argjson immutable_keys "$fields"',
-        "reading-session",
-        str(queue_library),
-        str(queue_file),
-        _JSON_ADD_FILTER,
-        json.dumps(task, ensure_ascii=False, separators=(",", ":")),
-        json.dumps(immutable_keys),
-    ]
-    _run_queue_command(command)
+) -> dict:
+    return _queue_yaml_task(queue_library, queue_file, task)
 
 
-def _run_queue_command(command: list[str]) -> None:
+def _run_queue_command(command: list[str]) -> dict:
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
         raise RuntimeError(
             detail or f"queue edit failed with status {result.returncode}"
         )
+    for line in result.stderr.splitlines():
+        if line.startswith("queue_edit: handoff "):
+            try:
+                report = json.loads(line.removeprefix("queue_edit: handoff "))
+            except json.JSONDecodeError as error:
+                raise RuntimeError("queue helper returned an invalid handoff report") from error
+            return report
+    raise RuntimeError("queue helper did not report the persisted task reservation")
 
 
 def queue_session(
@@ -425,12 +498,27 @@ def queue_session(
     queue_file = _queue_file(root)
     for annotation in annotations:
         task = _queue_task(annotation, timestamp)
+        task_file = root / "ops" / "queue" / task["file"]
+        if task_file.exists():
+            _task_file_matches(task_file, task)
+            if not _queue_has_task(queue_file, task["id"]):
+                raise RuntimeError(
+                    f"task file exists without a queue entry: {task_file}"
+                )
         if queue_file.suffix.lower() in {".yaml", ".yml"}:
-            _queue_yaml_task(library, queue_file, task)
+            report = _queue_yaml_task(library, queue_file, task)
         elif queue_file.suffix.lower() == ".json":
-            _queue_json_task(library, queue_file, task)
+            report = _queue_json_task(library, queue_file, task)
         else:
             raise ValueError(f"unsupported queue file format: {queue_file}")
+        if report.get("id") != task["id"] or report.get("file") != task["file"]:
+            raise RuntimeError(f"queue helper returned the wrong task identity for {task['id']}")
+        reservation = int(report["next_claim_start"])
+        task_content = _task_file_content(task, reservation, annotation.body)
+        _write_task_file(task_file, task_content, task)
+        persisted_reservation = _task_file_matches(task_file, task)
+        if persisted_reservation != reservation:
+            raise RuntimeError(f"task file reservation collision at {task_file}")
     return tuple(
         f"reading-annotation-{annotation.annotation_id}" for annotation in annotations
     )

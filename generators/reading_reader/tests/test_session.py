@@ -156,6 +156,13 @@ class ReadingSessionTests(unittest.TestCase):
             reviewed_annotation_ids=_REVIEWED_ANNOTATIONS,
             created="2026-12-10T12:00:00Z",
         )
+        task_file = queue.parent / "reading-annotation-thought-a.md"
+        self.assertTrue(task_file.is_file())
+        task_file.write_text(
+            task_file.read_text(encoding="utf-8") + "\n## Later phase notes\n",
+            encoding="utf-8",
+        )
+        preserved_task_file = task_file.read_bytes()
         retry = queue_session(
             self.vault,
             "session-1",
@@ -183,7 +190,8 @@ class ReadingSessionTests(unittest.TestCase):
         )
         task = by_source[".reading-reader/annotations/thought-a.md"]
         self.assertEqual(task["type"], "extract")
-        self.assertEqual(task["file"], task["source"])
+        self.assertEqual(task["file"], "reading-annotation-thought-a.md")
+        self.assertEqual(task["batch"], "session-1")
         self.assertEqual(task["annotation_path"], task["source"])
         self.assertEqual(task["book_ref"], "[[Book]]")
         self.assertEqual(task["chapter"], "Chapter 2")
@@ -194,6 +202,19 @@ class ReadingSessionTests(unittest.TestCase):
         self.assertEqual(task["capture_position"], "15.0")
         self.assertEqual(task["alignment"], "automatic")
         self.assertEqual(task["session_id"], "session-1")
+        self.assertEqual(len({entry["next_claim_start"] for entry in tasks}), 2)
+        task_metadata = yaml.safe_load(
+            task_file.read_text(encoding="utf-8").split("---", 2)[1]
+        )
+        self.assertEqual(task_metadata["id"], task["id"])
+        self.assertEqual(task_metadata["type"], "extract")
+        self.assertEqual(task_metadata["source"], task["source"])
+        self.assertEqual(task_metadata["next_claim_start"], task["next_claim_start"])
+        self.assertEqual(task_metadata["annotation_id"], "thought-a")
+        self.assertEqual(task_metadata["session_id"], "session-1")
+        self.assertEqual(task_file.read_bytes(), preserved_task_file)
+        batch_tasks = [entry for entry in tasks if entry.get("batch") == "session-1"]
+        self.assertEqual(len(batch_tasks), 2)
         self.assertEqual(
             self.annotation_paths[0].read_text(encoding="utf-8").splitlines()[-1],
             "First thought.",
@@ -229,6 +250,68 @@ class ReadingSessionTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertTrue(all(not worker.is_alive() for worker in workers))
         self.assertEqual(len(queued), 2)
+        self.assertEqual(len({task["next_claim_start"] for task in queued}), 2)
+        self.assertTrue(
+            all((queue.parent / task["file"]).is_file() for task in queued)
+        )
+
+    def test_claim_reservations_follow_seed_global_and_pending_margin(self):
+        queue = self.write_yaml_queue()
+        claim_file = queue.parent / "earlier-000123.md"
+        claim_file.write_text("---\nclaim: Earlier issued claim.\n---\n", encoding="utf-8")
+        queue.write_text(
+            "- id: pending-source\n"
+            "  type: extract\n"
+            "  status: pending\n"
+            "  file: pending-000150.md\n"
+            "  next_claim_start: 200\n",
+            encoding="utf-8",
+        )
+
+        queue_session(
+            self.vault,
+            "session-1",
+            confirmed=True,
+            queue_library=_QUEUE_LIBRARY,
+            reviewed_annotation_ids=_REVIEWED_ANNOTATIONS,
+            created="2026-12-10T12:00:00Z",
+        )
+
+        tasks = yaml.safe_load(queue.read_text(encoding="utf-8"))
+        reservations = [
+            task["next_claim_start"]
+            for task in tasks
+            if task["id"].startswith("reading-annotation-")
+        ]
+        self.assertEqual(reservations, [251, 302])
+
+    def test_existing_task_file_with_conflicting_identity_is_not_overwritten(self):
+        queue = self.write_yaml_queue()
+        task_file = queue.parent / "reading-annotation-thought-a.md"
+        conflicting = (
+            "---\nid: reading-annotation-thought-a\n"
+            "type: extract\nsource: another-source.md\n"
+            "annotation_id: thought-a\nsession_id: session-1\n"
+            "next_claim_start: 1\n---\n"
+        )
+        task_file.write_text(conflicting, encoding="utf-8")
+
+        with self.assertRaisesRegex(RuntimeError, "identity collision"):
+            queue_session(
+                self.vault,
+                "session-1",
+                confirmed=True,
+                queue_library=_QUEUE_LIBRARY,
+                reviewed_annotation_ids=_REVIEWED_ANNOTATIONS,
+                created="2026-12-10T12:00:00Z",
+            )
+
+        self.assertEqual(task_file.read_text(encoding="utf-8"), conflicting)
+        tasks = yaml.safe_load(queue.read_text(encoding="utf-8"))
+        self.assertEqual(
+            [task for task in tasks if task.get("id") == "reading-annotation-thought-a"],
+            [],
+        )
 
     def test_same_queue_id_with_different_provenance_fails_loudly(self):
         queue = self.write_yaml_queue()

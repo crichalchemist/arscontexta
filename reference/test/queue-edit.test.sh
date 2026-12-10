@@ -365,6 +365,49 @@ eq "add-if-absent: changed provenance returns 1" "1" "$rc"
 eq "add-if-absent: collision is named" "yes" "$(has "collision" "$err")"
 eq "add-if-absent: collision leaves queue byte-identical" "$before" "$(cat "$Y")"
 
+# --- queue_add_task: atomic reservation and YAML/JSON idempotency ------------
+eq "queue_add_task: helper is defined" "yes" \
+  "$(command -v queue_add_task >/dev/null 2>&1 && echo yes || echo no)"
+F=$(mkyfix); Y="$F/ops/queue/queue.yaml"; L="$F/ops/queue/.locks/queue.lock"
+err=$( queue_add_task "$Y" --add-task-if-absent \
+  id=reading-a type=extract status=pending source=annotation-a.md \
+  file=reading-a.md created=2026-12-10T12:00:00Z \
+  next_claim_start=reserve batch=session-1 2>&1 ); rc=$?
+eq "queue_add_task YAML: add returns 0" "0" "$rc"
+eq "queue_add_task YAML: allocates and reports reservation 1" "yes" \
+  "$(has 'next_claim_start: 1' "$(cat "$Y")")"
+eq "queue_add_task YAML: reports creation under lock" "yes" \
+  "$(has '"added": true' "$err")"
+before=$(cat "$Y")
+err=$( queue_add_task "$Y" --add-task-if-absent \
+  id=reading-a type=extract status=pending source=annotation-a.md \
+  file=reading-a.md created=2026-12-10T12:01:00Z \
+  next_claim_start=reserve batch=session-1 2>&1 ); rc=$?
+eq "queue_add_task YAML: retry returns 0" "0" "$rc"
+eq "queue_add_task YAML: retry preserves one entry and reservation" "$before" "$(cat "$Y")"
+queue_add_task "$Y" --add-task-if-absent \
+  id=reading-b type=extract status=pending source=annotation-b.md \
+  file=reading-b.md created=2026-12-10T12:02:00Z \
+  next_claim_start=reserve batch=session-1 >/dev/null 2>&1; rc=$?
+eq "queue_add_task YAML: next reservation clears pending margin" "0" "$rc"
+eq "queue_add_task YAML: distinct reservation is 52" "yes" \
+  "$(has 'next_claim_start: 52' "$(cat "$Y")")"
+eq "queue_add_task YAML: releases the lock" "no" "$([ -d "$L" ] && echo yes || echo no)"
+
+F=$(mkfix); Q="$F/ops/queue/queue.json"
+err=$( queue_add_task "$Q" --add-task-if-absent \
+  id=reading-json type=extract status=pending source=annotation.md \
+  file=reading-json.md created=2026-12-10T12:00:00Z \
+  next_claim_start=reserve batch=session-json 2>&1 ); rc=$?
+eq "queue_add_task JSON: add returns 0 and reserves 1" "0:1" \
+  "$rc:$(jq -r '.tasks[] | select(.id=="reading-json") | .next_claim_start' "$Q")"
+queue_add_task "$Q" --add-task-if-absent \
+  id=reading-json type=extract status=pending source=annotation.md \
+  file=reading-json.md created=2026-12-10T12:01:00Z \
+  next_claim_start=reserve batch=session-json >/dev/null 2>&1; rc=$?
+eq "queue_add_task JSON: retry returns 0 without duplicate" "0:1" \
+  "$rc:$(jq '[.tasks[] | select(.id=="reading-json")] | length' "$Q")"
+
 # Two independent writers serialize under the queue lock and only one appends.
 F=$(mkyfix); Y="$F/ops/queue/queue.yaml"
 queue_yaml "$Y" --add-task-if-absent id=concurrent-reading source=annotation.md \
