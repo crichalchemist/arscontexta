@@ -1,0 +1,327 @@
+import json
+from pathlib import Path
+import shutil
+import threading
+import unittest
+
+import yaml
+
+from generators.reading_reader.session import (
+    correct_annotation,
+    load_session,
+    queue_session,
+    remove_annotation,
+)
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_QUEUE_LIBRARY = _REPO_ROOT / "reference" / "lib" / "queue-edit.sh"
+
+
+class ReadingSessionTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture_root = Path(__file__).parent / ".session-test-fixtures"
+        if self.fixture_root.exists():
+            raise RuntimeError(f"fixture path already exists: {self.fixture_root}")
+        self.fixture_root.mkdir()
+        self.vault = self.fixture_root / "vault"
+        self.vault.mkdir()
+        self.annotations = self.vault / ".reading-reader" / "annotations"
+        self.annotations.mkdir(parents=True)
+        self.book = self.vault / "books" / "Book.md"
+        self.book.parent.mkdir()
+        self.book.write_text(
+            "# Chapter\n\nThe unchanged source text.\n", encoding="utf-8"
+        )
+        self.audio = self.vault / "books" / "Book.mp3"
+        self.audio.write_bytes(b"unchanged audio")
+        self.annotation_paths = (
+            self.write_annotation("thought-a", body="First thought."),
+            self.write_annotation("thought-b", body="Second thought."),
+            self.write_annotation(
+                "other-session", session_id="session-2", body="Different session."
+            ),
+        )
+
+    def tearDown(self):
+        shutil.rmtree(self.fixture_root)
+
+    def write_annotation(
+        self,
+        annotation_id,
+        *,
+        session_id="session-1",
+        body="A thought about this passage.",
+        quote="A quoted sentence.",
+        chapter="Chapter 2",
+    ):
+        metadata = {
+            "annotation_id": annotation_id,
+            "book_ref": "[[Book]]",
+            "audio_path": "books/Book.mp3",
+            "session_id": session_id,
+            "chapter": chapter,
+            "quote": quote,
+            "passage_start": 12.5,
+            "passage_end": 18.0,
+            "capture_position": 15.0,
+            "alignment": "automatic",
+            "context_before": [],
+            "context_after": [],
+        }
+        rendered = ["---"]
+        rendered.extend(
+            f"{name}: {json.dumps(value, ensure_ascii=False)}"
+            for name, value in metadata.items()
+        )
+        rendered.extend(("---", "", body, ""))
+        path = self.annotations / f"{annotation_id}.md"
+        path.write_text("\n".join(rendered), encoding="utf-8")
+        return path
+
+    def write_yaml_queue(self):
+        queue = self.vault / "ops" / "queue" / "queue.yaml"
+        queue.parent.mkdir(parents=True)
+        queue.write_text(
+            "- id: existing\n  type: extract\n  status: pending\n",
+            encoding="utf-8",
+        )
+        return queue
+
+    def test_groups_individual_annotation_records_by_shared_session_id(self):
+        session = load_session(self.vault, "session-1")
+
+        self.assertEqual(
+            [item.annotation_id for item in session], ["thought-a", "thought-b"]
+        )
+        self.assertEqual(
+            [item.path for item in session],
+            [
+                ".reading-reader/annotations/thought-a.md",
+                ".reading-reader/annotations/thought-b.md",
+            ],
+        )
+        self.assertEqual(
+            [item.session_id for item in session], ["session-1", "session-1"]
+        )
+        self.assertEqual(
+            [item.body for item in session], ["First thought.", "Second thought."]
+        )
+
+    def test_review_can_correct_or_remove_one_annotation_without_touching_sources(self):
+        original_book = self.book.read_bytes()
+        original_audio = self.audio.read_bytes()
+
+        corrected = correct_annotation(
+            self.vault,
+            ".reading-reader/annotations/thought-a.md",
+            body="Corrected thought.",
+        )
+        remove_annotation(self.vault, ".reading-reader/annotations/thought-b.md")
+        remaining = load_session(self.vault, "session-1")
+
+        self.assertEqual(corrected.body, "Corrected thought.")
+        self.assertEqual([item.annotation_id for item in remaining], ["thought-a"])
+        self.assertEqual(remaining[0].quote, "A quoted sentence.")
+        self.assertEqual(self.book.read_bytes(), original_book)
+        self.assertEqual(self.audio.read_bytes(), original_audio)
+
+    def test_queue_requires_explicit_confirmation(self):
+        queue = self.write_yaml_queue()
+        before = queue.read_bytes()
+
+        with self.assertRaises(PermissionError):
+            queue_session(
+                self.vault,
+                "session-1",
+                confirmed=False,
+                queue_library=_QUEUE_LIBRARY,
+            )
+
+        self.assertEqual(queue.read_bytes(), before)
+
+    def test_queueing_preserves_each_annotation_provenance_and_is_idempotent(self):
+        queue = self.write_yaml_queue()
+
+        first = queue_session(
+            self.vault,
+            "session-1",
+            confirmed=True,
+            queue_library=_QUEUE_LIBRARY,
+            created="2026-12-10T12:00:00Z",
+        )
+        retry = queue_session(
+            self.vault,
+            "session-1",
+            confirmed=True,
+            queue_library=_QUEUE_LIBRARY,
+            created="2026-12-10T12:01:00Z",
+        )
+        tasks = yaml.safe_load(queue.read_text(encoding="utf-8"))
+        tasks = [task for task in tasks if task["id"].startswith("reading-annotation-")]
+
+        self.assertEqual(
+            first,
+            ("reading-annotation-thought-a", "reading-annotation-thought-b"),
+        )
+        self.assertEqual(retry, first)
+        self.assertEqual(len(tasks), 2)
+        by_source = {task["source"]: task for task in tasks}
+        self.assertEqual(
+            set(by_source),
+            {
+                ".reading-reader/annotations/thought-a.md",
+                ".reading-reader/annotations/thought-b.md",
+            },
+        )
+        task = by_source[".reading-reader/annotations/thought-a.md"]
+        self.assertEqual(task["type"], "extract")
+        self.assertEqual(task["file"], task["source"])
+        self.assertEqual(task["annotation_path"], task["source"])
+        self.assertEqual(task["book_ref"], "[[Book]]")
+        self.assertEqual(task["chapter"], "Chapter 2")
+        self.assertEqual(task["quote"], "A quoted sentence.")
+        self.assertEqual(task["audio_path"], "books/Book.mp3")
+        self.assertEqual(task["passage_start"], "12.5")
+        self.assertEqual(task["passage_end"], "18.0")
+        self.assertEqual(task["capture_position"], "15.0")
+        self.assertEqual(task["alignment"], "automatic")
+        self.assertEqual(task["session_id"], "session-1")
+        self.assertEqual(
+            self.annotation_paths[0].read_text(encoding="utf-8").splitlines()[-1],
+            "First thought.",
+        )
+
+    def test_concurrent_retries_add_a_session_annotation_only_once(self):
+        queue = self.write_yaml_queue()
+        errors = []
+
+        def enqueue():
+            try:
+                queue_session(
+                    self.vault,
+                    "session-1",
+                    confirmed=True,
+                    queue_library=_QUEUE_LIBRARY,
+                    created="2026-12-10T12:00:00Z",
+                )
+            except Exception as error:  # surfaced below with the originating error
+                errors.append(error)
+
+        workers = [threading.Thread(target=enqueue) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=10)
+
+        tasks = yaml.safe_load(queue.read_text(encoding="utf-8"))
+        queued = [
+            task for task in tasks if task["id"].startswith("reading-annotation-")
+        ]
+        self.assertEqual(errors, [])
+        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        self.assertEqual(len(queued), 2)
+
+    def test_same_queue_id_with_different_provenance_fails_loudly(self):
+        queue = self.write_yaml_queue()
+        queue.write_text(
+            "- id: reading-annotation-thought-a\n"
+            "  type: extract\n"
+            "  status: pending\n"
+            "  source: wrong.md\n"
+            "  file: wrong.md\n"
+            "  annotation_path: wrong.md\n"
+            "  book_ref: '[[Other Book]]'\n"
+            "  chapter: Chapter 2\n"
+            "  quote: A quoted sentence.\n"
+            "  audio_path: books/Book.mp3\n"
+            "  passage_start: '12.5'\n"
+            "  passage_end: '18.0'\n"
+            "  capture_position: '15.0'\n"
+            "  alignment: automatic\n"
+            "  session_id: session-1\n",
+            encoding="utf-8",
+        )
+        before = queue.read_bytes()
+
+        with self.assertRaisesRegex(RuntimeError, "collision"):
+            queue_session(
+                self.vault,
+                "session-1",
+                confirmed=True,
+                queue_library=_QUEUE_LIBRARY,
+                created="2026-12-10T12:00:00Z",
+            )
+
+        self.assertEqual(queue.read_bytes(), before)
+
+    def test_json_queue_uses_same_lock_protected_add_contract(self):
+        queue = self.vault / "ops" / "queue" / "queue.json"
+        queue.parent.mkdir(parents=True)
+        queue.write_text('{"tasks":[]}\n', encoding="utf-8")
+
+        queued = queue_session(
+            self.vault,
+            "session-1",
+            confirmed=True,
+            queue_library=_QUEUE_LIBRARY,
+            created="2026-12-10T12:00:00Z",
+        )
+        retried = queue_session(
+            self.vault,
+            "session-1",
+            confirmed=True,
+            queue_library=_QUEUE_LIBRARY,
+            created="2026-12-10T12:01:00Z",
+        )
+        data = json.loads(queue.read_text(encoding="utf-8"))
+
+        self.assertEqual(len(queued), 2)
+        self.assertEqual(retried, queued)
+        self.assertEqual(len(data["tasks"]), 2)
+        self.assertEqual(
+            {task["annotation_path"] for task in data["tasks"]},
+            {
+                ".reading-reader/annotations/thought-a.md",
+                ".reading-reader/annotations/thought-b.md",
+            },
+        )
+        data["tasks"][0]["book_ref"] = "[[Different Book]]"
+        queue.write_text(json.dumps(data), encoding="utf-8")
+        before = queue.read_bytes()
+        with self.assertRaisesRegex(RuntimeError, "collision"):
+            queue_session(
+                self.vault,
+                "session-1",
+                confirmed=True,
+                queue_library=_QUEUE_LIBRARY,
+                created="2026-12-10T12:02:00Z",
+            )
+        self.assertEqual(queue.read_bytes(), before)
+
+    def test_queue_search_uses_the_existing_vault_order(self):
+        first = self.vault / "ops" / "queue.yaml"
+        second = self.vault / "ops" / "queue" / "queue.yaml"
+        first.parent.mkdir(parents=True)
+        second.parent.mkdir(parents=True)
+        first.write_text("- id: top-existing\n  status: pending\n", encoding="utf-8")
+        second.write_text(
+            "- id: nested-existing\n  status: pending\n", encoding="utf-8"
+        )
+
+        queue_session(
+            self.vault,
+            "session-1",
+            confirmed=True,
+            queue_library=_QUEUE_LIBRARY,
+            created="2026-12-10T12:00:00Z",
+        )
+
+        first_tasks = yaml.safe_load(first.read_text(encoding="utf-8"))
+        second_tasks = yaml.safe_load(second.read_text(encoding="utf-8"))
+        self.assertEqual(len(first_tasks), 3)
+        self.assertEqual(second_tasks, [{"id": "nested-existing", "status": "pending"}])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -124,6 +124,7 @@ queue_edit() {
 
 # queue_yaml FILE --where k=v [--where k2=v2] --set f=v [--set f2=v2] [--append list=v]
 # queue_yaml FILE --add-task k=v [k2=v2 ...]
+# queue_yaml FILE --add-task-if-absent k=v [k2=v2 ...]
 #
 # Surgical: edits LINES, so every byte outside a changed field is preserved. A load+dump
 # round-trip is NOT acceptable here — measured 2026-08-12 in the field vault on its live
@@ -134,7 +135,7 @@ queue_edit() {
 # write that silently matches zero tasks is the exact failure this library was fixed to end.
 # On success the helper reports the match count on stderr — a write matching more tasks than
 # intended is as much a defect as one matching none, and only the caller knows which number
-# is right.
+# is right. --add-task-if-absent checks ID and content while holding this same lock.
 queue_yaml() {
   local file="$1"
   shift

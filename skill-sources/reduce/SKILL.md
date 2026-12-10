@@ -192,6 +192,16 @@ If NO -> skip (RARE for domain-relevant sources — verify it is truly off-topic
 
 **IMPORTANT:** Categories 1-9 bypass the selectivity gate. They extract directly to the appropriate output type. The selectivity gate exists ONLY for filtering off-topic content from general sources.
 
+### Reading annotation provenance
+
+When the source task points to an individual reading annotation, read its YAML frontmatter as the
+primary provenance record. For every claim or enrichment extracted from it, retain a citation to
+the annotation path and annotation ID, linked book, chapter, exact quote, audio path, passage start
+and end, capture position, alignment mode, and shared session ID. Copy those values from the
+annotation; do not replace them with a citation to the full book, combine sibling annotations, or
+edit the book or audio. Put this provenance beside the existing source citation in the generated
+task file so later pipeline phases can trace each output back to the individual thought.
+
 ### Category Detection Signals
 
 Hunt for these signals in every source:

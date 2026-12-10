@@ -37,6 +37,10 @@ LIB="$ROOT/reference/lib/queue-edit.sh"
 
 passed=0; failed=0
 TMPDIRS=()
+FIXTURE_ROOT="$HERE/.queue-edit-fixtures.$$"
+[ ! -e "$FIXTURE_ROOT" ] || {
+  printf 'harness: fixture path already exists: %s\n' "$FIXTURE_ROOT" >&2; exit 1; }
+mkdir -p "$FIXTURE_ROOT"
 
 ok()   { passed=$((passed+1)); }
 fail() { failed=$((failed+1)); printf 'FAIL: %s\n  expected [%s] got [%s]\n' "$1" "$2" "$3"; }
@@ -64,6 +68,7 @@ cleanup() {
     chmod -R u+rwX "$d" 2>/dev/null
     rm -rf "$d"
   done
+  rm -rf "$FIXTURE_ROOT"
 }
 trap cleanup EXIT INT TERM
 
@@ -75,7 +80,10 @@ trap cleanup EXIT INT TERM
 # test can inspect for `.locks/` afterwards.
 mkfix() { # mkfix -> fixture root
   local d
-  d=$(mktemp -d)
+  d="$FIXTURE_ROOT/$RANDOM-$RANDOM"
+  until mkdir "$d" 2>/dev/null; do
+    d="$FIXTURE_ROOT/$RANDOM-$RANDOM"
+  done
   TMPDIRS+=("$d")
   mkdir -p "$d/ops/queue"
   printf '%s\n' '{"tasks":[{"id":"t1","status":"pending"},{"id":"t2","status":"done"}]}' \
@@ -236,7 +244,10 @@ eq "failed rename: leaves the queue file byte-identical" "$before" "$(cat "$Q")"
 # folded scalar so "surgical" is a checkable property rather than a label.
 mkyfix() { # mkyfix -> fixture root
   local d
-  d=$(mktemp -d)
+  d="$FIXTURE_ROOT/$RANDOM-$RANDOM"
+  until mkdir "$d" 2>/dev/null; do
+    d="$FIXTURE_ROOT/$RANDOM-$RANDOM"
+  done
   TMPDIRS+=("$d")
   mkdir -p "$d/ops/queue"
   printf -- '- id: alpha\n  status: pending\n  note: >-\n    a folded scalar that\n    spans two lines\n- id: beta\n  status: done\n  completed_phases:\n  - reduce\n' \
@@ -315,6 +326,58 @@ eq "add-task: fields ride at indent 2"    "yes" "$(has "  type: maintenance" "$(
 queue_yaml "$Y" --where id=beta --append completed_phases=reflect >/dev/null 2>&1; rc=$?
 eq "append: returns 0"                    "0"   "$rc"
 eq "append: the item lands in the list"   "yes" "$(has "  - reflect" "$(cat "$Y")")"
+
+# --- queue_yaml: atomic add-if-absent ---------------------------------------
+F=$(mkyfix); Y="$F/ops/queue/queue.yaml"
+err=$( queue_yaml "$Y" --add-task-if-absent \
+  id=reading-annotation-thought-a type=extract status=pending \
+  source=.reading-reader/annotations/thought-a.md \
+  annotation_path=.reading-reader/annotations/thought-a.md \
+  book_ref='[[Book]]' chapter=Chapter quote='A quoted sentence.' \
+  audio_path=books/Book.mp3 passage_start=12.5 passage_end=18.0 \
+  capture_position=15.0 alignment=automatic session_id=session-1 \
+  created=2026-12-10T12:00:00Z 2>&1 >/dev/null ); rc=$?
+eq "add-if-absent: first task returns 0" "0" "$rc"
+eq "add-if-absent: appends the requested ID once" "1" \
+  "$(grep -c '^- id: reading-annotation-thought-a$' "$Y")"
+queue_yaml "$Y" --where id=reading-annotation-thought-a --set status=done >/dev/null 2>&1
+before=$(cat "$Y")
+err=$( queue_yaml "$Y" --add-task-if-absent \
+  id=reading-annotation-thought-a type=extract status=pending \
+  source=.reading-reader/annotations/thought-a.md \
+  annotation_path=.reading-reader/annotations/thought-a.md \
+  book_ref='[[Book]]' chapter=Chapter quote='A quoted sentence.' \
+  audio_path=books/Book.mp3 passage_start=12.5 passage_end=18.0 \
+  capture_position=15.0 alignment=automatic session_id=session-1 \
+  created=2026-12-10T12:01:00Z 2>&1 >/dev/null ); rc=$?
+eq "add-if-absent: exact retry returns 0" "0" "$rc"
+eq "add-if-absent: retry does not duplicate or reset status" "$before" "$(cat "$Y")"
+before=$(cat "$Y")
+err=$( queue_yaml "$Y" --add-task-if-absent \
+  id=reading-annotation-thought-a type=extract status=pending \
+  source=.reading-reader/annotations/thought-a.md \
+  annotation_path=.reading-reader/annotations/thought-a.md \
+  book_ref='[[Different Book]]' chapter=Chapter quote='A quoted sentence.' \
+  audio_path=books/Book.mp3 passage_start=12.5 passage_end=18.0 \
+  capture_position=15.0 alignment=automatic session_id=session-1 \
+  created=2026-12-10T12:02:00Z 2>&1 >/dev/null ); rc=$?
+eq "add-if-absent: changed provenance returns 1" "1" "$rc"
+eq "add-if-absent: collision is named" "yes" "$(has "collision" "$err")"
+eq "add-if-absent: collision leaves queue byte-identical" "$before" "$(cat "$Y")"
+
+# Two independent writers serialize under the queue lock and only one appends.
+F=$(mkyfix); Y="$F/ops/queue/queue.yaml"
+queue_yaml "$Y" --add-task-if-absent id=concurrent-reading source=annotation.md \
+  type=extract status=pending created=2026-12-10T12:00:00Z >/dev/null 2>&1 &
+p1=$!
+queue_yaml "$Y" --add-task-if-absent id=concurrent-reading source=annotation.md \
+  type=extract status=pending created=2026-12-10T12:00:00Z >/dev/null 2>&1 &
+p2=$!
+wait "$p1"; rc1=$?
+wait "$p2"; rc2=$?
+eq "add-if-absent concurrent: both writers return 0" "0:0" "$rc1:$rc2"
+eq "add-if-absent concurrent: one task is appended" "1" \
+  "$(grep -c '^- id: concurrent-reading$' "$Y")"
 
 # --- queue_yaml: a held lock -------------------------------------------------
 F=$(mkyfix); Y="$F/ops/queue/queue.yaml"; L="$F/ops/queue/.locks/queue.lock"

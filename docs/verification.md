@@ -36,12 +36,12 @@ for s in bash zsh; do
   $s reference/test/placeholder-count.test.sh            # 40/40
   $s reference/test/hook-config.test.sh                  # 64/64
   $s reference/test/vocabulary-schema.test.sh            # 12/12
-  $s reference/test/queue-edit.test.sh                   # 77/77
+  $s reference/test/queue-edit.test.sh                   # 86/86
   $s reference/test/moc-sync.test.sh                     # 88/88
 done
 ```
 
-**`queue-edit.test.sh` is green: 77/77, both shells.** It was RED ON PURPOSE for one branch — three
+**`queue-edit.test.sh` is green: 86/86, both shells.** It was RED ON PURPOSE for one branch — three
 of its assertions pinned an open defect before the fix landed, the only order in which a test can be
 shown to fail for the stated reason. `reference/lib/queue-edit.sh` used to end `mv "$tmp" "$file"`
 with no `||`, so a rename that failed left the temp on disk, printed nothing, and returned the exit
@@ -49,7 +49,9 @@ status of the following `rm -rf` — 0. The commit step is now guarded: a failed
 discards its temp, and names the path that could not move — the `bump-version.sh` remedy verbatim.
 The rename failure is forced with a shell-function stub, because a genuine same-directory `mv`
 failure needs `chflags uchg` or `chattr +i` and is not portable to CI; the mechanism is covered, the
-organic trigger is hand-run only, and that is not the same claim.
+organic trigger is hand-run only, and that is not the same claim. The YAML queue path also pins
+atomic add-if-absent behavior, idempotent retries, content-collision refusal, and concurrent retries
+under the shared lock.
 
 **`QUEUE_EDIT_VERSION` is 2 — bumped from 1 by task 12a on this branch — and until now this file
 never named it.** `LINK_EXTRACTION_VERSION` (4) and `FRONTMATTER_VERSION` (3) are the library

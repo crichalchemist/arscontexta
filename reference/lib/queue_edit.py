@@ -42,6 +42,7 @@ USAGE
     queue_edit.py FILE --where k=v [--where k2=v2] --set f=v [--set f2=v2]
     queue_edit.py FILE --where k=v --append listfield=value
     queue_edit.py FILE --add-task k=v [k2=v2 ...]
+    queue_edit.py FILE --add-task-if-absent k=v [k2=v2 ...]
 
 Exits non-zero and writes to stderr if a --where matches nothing: a queue write that
 silently matches zero tasks is the failure mode this whole file exists to end.
@@ -111,6 +112,7 @@ def main():
     ap.add_argument("--set", action="append", default=[], dest="sets", metavar="FIELD=VALUE")
     ap.add_argument("--append", action="append", default=[], dest="appends", metavar="FIELD=VALUE")
     ap.add_argument("--add-task", nargs="+", default=None, metavar="KEY=VALUE")
+    ap.add_argument("--add-task-if-absent", nargs="+", default=None, metavar="KEY=VALUE")
     a = ap.parse_args()
 
     def kv(pairs):
@@ -126,12 +128,49 @@ def main():
     trailing_nl = text.endswith("\n")
     lines = text.splitlines()
 
-    if a.add_task:
-        pairs = kv(a.add_task)
+    if a.add_task and a.add_task_if_absent:
+        sys.exit("error: queue_edit: choose only one add-task option")
+
+    if a.add_task or a.add_task_if_absent:
+        idempotent = a.add_task_if_absent is not None
+        pairs = kv(a.add_task_if_absent if idempotent else a.add_task)
+        keys = [key for key, _ in pairs]
+        if len(keys) != len(set(keys)):
+            sys.exit("error: queue_edit: task fields must be unique")
+        if idempotent and "id" not in keys:
+            sys.exit("error: queue_edit: --add-task-if-absent requires an id field")
+        already_present = False
+        if idempotent:
+            task_id = dict(pairs)["id"]
+            matching = [
+                (start, end)
+                for start, end in blocks(lines)
+                if str(get_field(lines, start, end, "id")) == task_id
+            ]
+            if len(matching) > 1:
+                sys.exit(
+                    f"error: queue_edit: task ID collision: {task_id!r} "
+                    "already occurs more than once"
+                )
+            if matching:
+                start, end = matching[0]
+                for key, expected in pairs:
+                    if key in {"status", "created"}:
+                        continue
+                    actual = get_field(lines, start, end, key)
+                    if str(actual) != expected:
+                        sys.exit(
+                            f"error: queue_edit: task ID collision for {task_id!r}: "
+                            f"field {key!r} differs"
+                        )
+                already_present = True
         new = [f"- {pairs[0][0]}: {scalar(pairs[0][1])}"]
         new += [f"  {k}: {scalar(v)}" for k, v in pairs[1:]]
-        lines += new
-        changed = 1
+        if already_present:
+            changed = 1
+        else:
+            lines += new
+            changed = 1
     else:
         wants = kv(a.where)
         if not wants:
@@ -167,7 +206,12 @@ def main():
     sys.stdout.write("\n".join(lines) + ("\n" if trailing_nl else ""))
     # Report the match count: a write matching more tasks than intended is as much a
     # defect as one matching none, and only the caller knows which number is right.
-    print(f"queue_edit: {changed} task(s) updated", file=sys.stderr)
+    if a.add_task_if_absent and already_present:
+        print("queue_edit: task already present", file=sys.stderr)
+    elif a.add_task_if_absent:
+        print("queue_edit: task added", file=sys.stderr)
+    else:
+        print(f"queue_edit: {changed} task(s) updated", file=sys.stderr)
 
 
 if __name__ == "__main__":
