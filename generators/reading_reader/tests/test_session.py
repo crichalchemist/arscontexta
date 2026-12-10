@@ -1,4 +1,5 @@
 import json
+from io import StringIO
 from pathlib import Path
 import shutil
 import threading
@@ -9,13 +10,16 @@ import yaml
 from generators.reading_reader.session import (
     correct_annotation,
     load_session,
+    main,
     queue_session,
     remove_annotation,
+    run_review_cli,
 )
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _QUEUE_LIBRARY = _REPO_ROOT / "reference" / "lib" / "queue-edit.sh"
+_REVIEWED_ANNOTATIONS = ("thought-a", "thought-b")
 
 
 class ReadingSessionTests(unittest.TestCase):
@@ -136,6 +140,7 @@ class ReadingSessionTests(unittest.TestCase):
                 "session-1",
                 confirmed=False,
                 queue_library=_QUEUE_LIBRARY,
+                reviewed_annotation_ids=_REVIEWED_ANNOTATIONS,
             )
 
         self.assertEqual(queue.read_bytes(), before)
@@ -148,6 +153,7 @@ class ReadingSessionTests(unittest.TestCase):
             "session-1",
             confirmed=True,
             queue_library=_QUEUE_LIBRARY,
+            reviewed_annotation_ids=_REVIEWED_ANNOTATIONS,
             created="2026-12-10T12:00:00Z",
         )
         retry = queue_session(
@@ -155,6 +161,7 @@ class ReadingSessionTests(unittest.TestCase):
             "session-1",
             confirmed=True,
             queue_library=_QUEUE_LIBRARY,
+            reviewed_annotation_ids=_REVIEWED_ANNOTATIONS,
             created="2026-12-10T12:01:00Z",
         )
         tasks = yaml.safe_load(queue.read_text(encoding="utf-8"))
@@ -203,6 +210,7 @@ class ReadingSessionTests(unittest.TestCase):
                     "session-1",
                     confirmed=True,
                     queue_library=_QUEUE_LIBRARY,
+                    reviewed_annotation_ids=_REVIEWED_ANNOTATIONS,
                     created="2026-12-10T12:00:00Z",
                 )
             except Exception as error:  # surfaced below with the originating error
@@ -250,6 +258,7 @@ class ReadingSessionTests(unittest.TestCase):
                 "session-1",
                 confirmed=True,
                 queue_library=_QUEUE_LIBRARY,
+                reviewed_annotation_ids=_REVIEWED_ANNOTATIONS,
                 created="2026-12-10T12:00:00Z",
             )
 
@@ -265,6 +274,7 @@ class ReadingSessionTests(unittest.TestCase):
             "session-1",
             confirmed=True,
             queue_library=_QUEUE_LIBRARY,
+            reviewed_annotation_ids=_REVIEWED_ANNOTATIONS,
             created="2026-12-10T12:00:00Z",
         )
         retried = queue_session(
@@ -272,6 +282,7 @@ class ReadingSessionTests(unittest.TestCase):
             "session-1",
             confirmed=True,
             queue_library=_QUEUE_LIBRARY,
+            reviewed_annotation_ids=_REVIEWED_ANNOTATIONS,
             created="2026-12-10T12:01:00Z",
         )
         data = json.loads(queue.read_text(encoding="utf-8"))
@@ -295,6 +306,7 @@ class ReadingSessionTests(unittest.TestCase):
                 "session-1",
                 confirmed=True,
                 queue_library=_QUEUE_LIBRARY,
+                reviewed_annotation_ids=_REVIEWED_ANNOTATIONS,
                 created="2026-12-10T12:02:00Z",
             )
         self.assertEqual(queue.read_bytes(), before)
@@ -314,6 +326,7 @@ class ReadingSessionTests(unittest.TestCase):
             "session-1",
             confirmed=True,
             queue_library=_QUEUE_LIBRARY,
+            reviewed_annotation_ids=_REVIEWED_ANNOTATIONS,
             created="2026-12-10T12:00:00Z",
         )
 
@@ -321,6 +334,90 @@ class ReadingSessionTests(unittest.TestCase):
         second_tasks = yaml.safe_load(second.read_text(encoding="utf-8"))
         self.assertEqual(len(first_tasks), 3)
         self.assertEqual(second_tasks, [{"id": "nested-existing", "status": "pending"}])
+
+    def test_interactive_review_edits_and_removes_before_confirmed_queueing(self):
+        original_book = self.book.read_bytes()
+        original_audio = self.audio.read_bytes()
+        queue = self.write_yaml_queue()
+        answers = StringIO("edit\nCorrected through CLI.\nremove\nyes\n")
+        output = StringIO()
+
+        result = main(
+            [
+                "--vault-root",
+                str(self.vault),
+                "--session-id",
+                "session-1",
+                "--queue-library",
+                str(_QUEUE_LIBRARY),
+            ],
+            input_stream=answers,
+            output_stream=output,
+        )
+
+        text = output.getvalue()
+        self.assertEqual(result, 0)
+        self.assertLess(text.index("Annotation 1/2"), text.index("Annotation 2/2"))
+        self.assertLess(
+            text.index("Annotation 2/2"), text.index("Queue this session?")
+        )
+        self.assertIn("A quoted sentence.", text)
+        self.assertIn("15.0", text)
+        self.assertIn("session-1", text)
+        self.assertEqual(
+            load_session(self.vault, "session-1")[0].body, "Corrected through CLI."
+        )
+        self.assertFalse((self.annotations / "thought-b.md").exists())
+        tasks = yaml.safe_load(queue.read_text(encoding="utf-8"))
+        queued = [
+            task for task in tasks if task["id"].startswith("reading-annotation-")
+        ]
+        self.assertEqual(len(queued), 1)
+        self.assertEqual(
+            queued[0]["annotation_path"],
+            ".reading-reader/annotations/thought-a.md",
+        )
+        self.assertEqual(queued[0]["quote"], "A quoted sentence.")
+        self.assertEqual(queued[0]["audio_path"], "books/Book.mp3")
+        self.assertEqual(queued[0]["session_id"], "session-1")
+        self.assertEqual(self.book.read_bytes(), original_book)
+        self.assertEqual(self.audio.read_bytes(), original_audio)
+
+    def test_declining_final_confirmation_leaves_queue_unchanged(self):
+        queue = self.write_yaml_queue()
+        before = queue.read_bytes()
+        answers = StringIO("keep\nkeep\nno\n")
+        output = StringIO()
+
+        result = run_review_cli(
+            self.vault,
+            "session-1",
+            queue_library=_QUEUE_LIBRARY,
+            input_stream=answers,
+            output_stream=output,
+        )
+
+        self.assertEqual(result, ())
+        self.assertIn("Queue this session?", output.getvalue())
+        self.assertEqual(queue.read_bytes(), before)
+
+    def test_invalid_confirmation_is_not_treated_as_approval(self):
+        queue = self.write_yaml_queue()
+        before = queue.read_bytes()
+        answers = StringIO("keep\nkeep\ny\nno\n")
+        output = StringIO()
+
+        result = run_review_cli(
+            self.vault,
+            "session-1",
+            queue_library=_QUEUE_LIBRARY,
+            input_stream=answers,
+            output_stream=output,
+        )
+
+        self.assertEqual(result, ())
+        self.assertIn("Please answer yes or no", output.getvalue())
+        self.assertEqual(queue.read_bytes(), before)
 
 
 if __name__ == "__main__":

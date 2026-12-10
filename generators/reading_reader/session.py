@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import argparse
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import subprocess
+import sys
 import tempfile
-from typing import Optional, Tuple
+from typing import Optional, Sequence, TextIO, Tuple
 
 import yaml
 
@@ -374,12 +376,19 @@ def queue_session(
     *,
     confirmed: bool,
     queue_library: Path,
+    reviewed_annotation_ids: Tuple[str, ...],
     annotation_directory: str = _DEFAULT_ANNOTATION_DIRECTORY,
     created: Optional[str] = None,
 ) -> Tuple[str, ...]:
-    """Queue each current session annotation only after explicit user confirmation."""
+    """Queue only reviewed session annotations after explicit user confirmation."""
     if confirmed is not True:
         raise PermissionError("queueing requires explicit user confirmation")
+    if not isinstance(reviewed_annotation_ids, tuple) or not reviewed_annotation_ids:
+        raise ValueError("reviewed_annotation_ids must be a non-empty tuple")
+    if any(not isinstance(item, str) or not item for item in reviewed_annotation_ids):
+        raise ValueError("reviewed annotation IDs must be non-empty text")
+    if len(reviewed_annotation_ids) != len(set(reviewed_annotation_ids)):
+        raise ValueError("reviewed annotation IDs must be unique")
     root = Path(vault_root).resolve(strict=True)
     library = Path(queue_library).resolve(strict=True)
     if not library.is_file():
@@ -397,6 +406,19 @@ def queue_session(
     annotations = load_session(
         root, session_id, annotation_directory=annotation_directory
     )
+    by_id = {annotation.annotation_id: annotation for annotation in annotations}
+    missing = [
+        annotation_id
+        for annotation_id in reviewed_annotation_ids
+        if annotation_id not in by_id
+    ]
+    if missing:
+        raise ValueError(
+            "reviewed annotations changed before queueing: " + ", ".join(missing)
+        )
+    annotations = tuple(
+        by_id[annotation_id] for annotation_id in reviewed_annotation_ids
+    )
     if not annotations:
         raise ValueError(f"no annotations found for reading session {session_id!r}")
 
@@ -412,3 +434,152 @@ def queue_session(
     return tuple(
         f"reading-annotation-{annotation.annotation_id}" for annotation in annotations
     )
+
+
+def run_review_cli(
+    vault_root: Path,
+    session_id: str,
+    *,
+    queue_library: Path,
+    annotation_directory: str = _DEFAULT_ANNOTATION_DIRECTORY,
+    input_stream: Optional[TextIO] = None,
+    output_stream: Optional[TextIO] = None,
+) -> Tuple[str, ...]:
+    """Review each thought, then require a separate explicit confirmation to queue."""
+    reader = sys.stdin if input_stream is None else input_stream
+    writer = sys.stdout if output_stream is None else output_stream
+    annotations = load_session(
+        vault_root, session_id, annotation_directory=annotation_directory
+    )
+    if not annotations:
+        writer.write(f"No annotations found for reading session {session_id!r}.\n")
+        return ()
+
+    def ask(prompt: str) -> Optional[str]:
+        writer.write(prompt)
+        writer.flush()
+        answer = reader.readline()
+        return None if answer == "" else answer.rstrip("\r\n")
+
+    reviewed_ids = []
+    for index, annotation in enumerate(annotations, start=1):
+        writer.write(f"\nAnnotation {index}/{len(annotations)}: {annotation.path}\n")
+        writer.write(f"Book: {annotation.book_ref}\n")
+        writer.write(f"Chapter: {annotation.chapter}\n")
+        writer.write(f"Quote: {annotation.quote}\n")
+        writer.write(f"Audio: {annotation.audio_path}\n")
+        writer.write(
+            "Passage: "
+            f"{annotation.passage_start}-{annotation.passage_end}; "
+            f"capture {annotation.capture_position}\n"
+        )
+        writer.write(f"Alignment: {annotation.alignment}\n")
+        writer.write(f"Session: {annotation.session_id}\n")
+        writer.write(f"Thought:\n{annotation.body}\n")
+
+        while True:
+            choice = ask("Action [keep/edit/remove]: ")
+            if choice is None:
+                writer.write("\nInput ended; session not queued.\n")
+                return ()
+            action = choice.strip().lower()
+            if action in {"keep", "k"}:
+                reviewed_ids.append(annotation.annotation_id)
+                break
+            if action in {"remove", "r"}:
+                remove_annotation(
+                    vault_root,
+                    annotation.path,
+                    annotation_directory=annotation_directory,
+                )
+                writer.write(f"Removed {annotation.annotation_id}.\n")
+                break
+            if action in {"edit", "e"}:
+                replacement = ask(
+                    "Replacement thought (one line; empty keeps current): "
+                )
+                if replacement is None:
+                    writer.write("\nInput ended; session not queued.\n")
+                    return ()
+                if replacement.strip():
+                    correct_annotation(
+                        vault_root,
+                        annotation.path,
+                        body=replacement,
+                        annotation_directory=annotation_directory,
+                    )
+                    writer.write(f"Updated {annotation.annotation_id}.\n")
+                else:
+                    writer.write(f"Kept {annotation.annotation_id} unchanged.\n")
+                reviewed_ids.append(annotation.annotation_id)
+                break
+            writer.write("Choose keep, edit, or remove.\n")
+
+    if not reviewed_ids:
+        writer.write("\nNo annotations remain to queue.\n")
+        return ()
+
+    while True:
+        answer = ask(
+            f"\nQueue this session? {len(reviewed_ids)} reviewed annotation(s) will "
+            "be queued. Type yes or no: "
+        )
+        if answer is None:
+            writer.write("\nInput ended; session not queued.\n")
+            return ()
+        confirmation = answer.strip().lower()
+        if confirmation == "yes":
+            queued = queue_session(
+                vault_root,
+                session_id,
+                confirmed=True,
+                queue_library=queue_library,
+                annotation_directory=annotation_directory,
+                reviewed_annotation_ids=tuple(reviewed_ids),
+            )
+            writer.write(f"Queued {len(queued)} annotation task(s).\n")
+            return queued
+        if confirmation == "no":
+            writer.write("Not queued.\n")
+            return ()
+        writer.write("Please answer yes or no.\n")
+
+
+def main(
+    argv: Optional[Sequence[str]] = None,
+    *,
+    input_stream: Optional[TextIO] = None,
+    output_stream: Optional[TextIO] = None,
+) -> int:
+    """Run the interactive review command with ``python -m``."""
+    parser = argparse.ArgumentParser(
+        description="Review and queue reading annotations."
+    )
+    parser.add_argument("--vault-root", required=True, type=Path)
+    parser.add_argument("--session-id", required=True)
+    parser.add_argument("--queue-library", type=Path)
+    parser.add_argument(
+        "--annotation-directory", default=_DEFAULT_ANNOTATION_DIRECTORY
+    )
+    arguments = parser.parse_args(argv)
+    queue_library = arguments.queue_library or (
+        arguments.vault_root / "ops" / "lib" / "queue-edit.sh"
+    )
+    writer = sys.stdout if output_stream is None else output_stream
+    try:
+        run_review_cli(
+            arguments.vault_root,
+            arguments.session_id,
+            queue_library=queue_library,
+            annotation_directory=arguments.annotation_directory,
+            input_stream=input_stream,
+            output_stream=writer,
+        )
+    except (OSError, RuntimeError, ValueError) as error:
+        writer.write(f"error: {error}\n")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
