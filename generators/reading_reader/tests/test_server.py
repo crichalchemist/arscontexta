@@ -53,8 +53,8 @@ class ReadingReaderServerTests(unittest.TestCase):
         self.thread.join(timeout=5)
         self.temporary.cleanup()
 
-    def request(self, path, *, body=None, token=None):
-        headers = {}
+    def request(self, path, *, body=None, token=None, headers=None):
+        headers = dict(headers or {})
         if body is not None:
             headers["Content-Type"] = "application/json"
         if token is not None:
@@ -76,6 +76,7 @@ class ReadingReaderServerTests(unittest.TestCase):
         payload = {
             "annotation_id": "thought-1",
             "book_ref": "[[Book]]",
+            "audio_path": "books/Book.mp3",
             "session_id": "session-1",
             "body": "This passage reminds me of another idea.",
             "chapter": "Chapter",
@@ -107,12 +108,68 @@ class ReadingReaderServerTests(unittest.TestCase):
         self.assertEqual(audio_status, 200)
         self.assertEqual(audio_body, self.audio_bytes)
         self.assertEqual(audio_headers.get_content_type(), "audio/mpeg")
+        self.assertEqual(audio_headers.get("Accept-Ranges"), "bytes")
         self.assertEqual(alignment_status, 200)
         self.assertEqual(alignment_body, self.alignment_bytes)
         self.assertEqual(reader_status, 200)
         self.assertIn(b"Reader fixture", reader_body)
         self.assertEqual(self.book_path.read_bytes(), self.book_bytes)
         self.assertEqual(self.audio_path.read_bytes(), self.audio_bytes)
+
+    def test_serves_bounded_audio_ranges_with_standard_headers(self):
+        self.audio_path.write_bytes(bytes(range(100)))
+        path = "/api/audio?" + urlencode({"path": "books/Book.mp3"})
+
+        status, body, headers = self.request(path, headers={"Range": "bytes=10-19"})
+
+        self.assertEqual(status, 206)
+        self.assertEqual(body, bytes(range(10, 20)))
+        self.assertEqual(headers.get("Accept-Ranges"), "bytes")
+        self.assertEqual(headers.get("Content-Range"), "bytes 10-19/100")
+        self.assertEqual(headers.get("Content-Length"), "10")
+
+        clipped_status, clipped_body, clipped_headers = self.request(
+            path, headers={"Range": "bytes=98-150"}
+        )
+        self.assertEqual(clipped_status, 206)
+        self.assertEqual(clipped_body, bytes(range(98, 100)))
+        self.assertEqual(clipped_headers.get("Content-Range"), "bytes 98-99/100")
+
+    def test_serves_open_ended_and_suffix_audio_ranges(self):
+        self.audio_path.write_bytes(bytes(range(100)))
+        path = "/api/audio?" + urlencode({"path": "books/Book.mp3"})
+
+        open_status, open_body, open_headers = self.request(
+            path, headers={"Range": "bytes=95-"}
+        )
+        suffix_status, suffix_body, suffix_headers = self.request(
+            path, headers={"Range": "bytes=-5"}
+        )
+
+        self.assertEqual(open_status, 206)
+        self.assertEqual(open_body, bytes(range(95, 100)))
+        self.assertEqual(open_headers.get("Content-Range"), "bytes 95-99/100")
+        self.assertEqual(suffix_status, 206)
+        self.assertEqual(suffix_body, bytes(range(95, 100)))
+        self.assertEqual(suffix_headers.get("Content-Range"), "bytes 95-99/100")
+
+    def test_rejects_unsatisfiable_or_multiple_audio_ranges(self):
+        self.audio_path.write_bytes(bytes(range(10)))
+        path = "/api/audio?" + urlencode({"path": "books/Book.mp3"})
+
+        unsatisfiable, _, unsatisfiable_headers = self.request(
+            path, headers={"Range": "bytes=10-"}
+        )
+        multiple, _, multiple_headers = self.request(
+            path, headers={"Range": "bytes=0-1,4-5"}
+        )
+
+        self.assertEqual(unsatisfiable, 416)
+        self.assertEqual(unsatisfiable_headers.get("Accept-Ranges"), "bytes")
+        self.assertEqual(unsatisfiable_headers.get("Content-Range"), "bytes */10")
+        self.assertEqual(multiple, 416)
+        self.assertEqual(multiple_headers.get("Accept-Ranges"), "bytes")
+        self.assertEqual(multiple_headers.get("Content-Range"), "bytes */10")
 
     def test_serves_a_per_run_session_token_and_binds_loopback(self):
         status, body, _ = self.request("/api/session")
@@ -207,6 +264,7 @@ class ReadingReaderServerTests(unittest.TestCase):
         self.assertEqual(retry_status, 200)
         self.assertEqual(conflict_status, 409)
         self.assertIn("This passage reminds me of another idea.", saved.read_text())
+        self.assertIn('audio_path: "books/Book.mp3"', saved.read_text())
         self.assertEqual(self.book_path.read_bytes(), self.book_bytes)
         self.assertEqual(self.audio_path.read_bytes(), self.audio_bytes)
 

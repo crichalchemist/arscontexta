@@ -122,6 +122,28 @@ def _book_text_fingerprint(path: Path) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _parse_byte_range(value: str, size: int) -> Tuple[int, int]:
+    unit, separator, specification = value.strip().partition("=")
+    if not separator or unit.lower() != "bytes" or "," in specification:
+        raise ValueError("only one byte range is supported")
+    match = re.fullmatch(r"(\d*)-(\d*)", specification)
+    if not match or not any(match.groups()):
+        raise ValueError("invalid byte range")
+
+    first, last = match.groups()
+    if first:
+        start = int(first)
+        end = int(last) if last else size - 1
+        if start >= size or end < start:
+            raise ValueError("byte range is not satisfiable")
+        return start, min(end, size - 1)
+
+    suffix_length = int(last)
+    if size == 0 or suffix_length == 0:
+        raise ValueError("byte range is not satisfiable")
+    return max(size - suffix_length, 0), size - 1
+
+
 class _ReaderRequestHandler(BaseHTTPRequestHandler):
     server_version = "ArsContextaReader/1.0"
     sys_version = ""
@@ -135,11 +157,14 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
         status: int,
         content_type: str,
         content_length: Optional[int] = None,
+        extra_headers: Tuple[Tuple[str, str], ...] = (),
     ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         if content_length is not None:
             self.send_header("Content-Length", str(content_length))
+        for name, value in extra_headers:
+            self.send_header(name, value)
         self.send_header("Cache-Control", "no-store")
         for name, value in _SECURITY_HEADERS:
             self.send_header(name, value)
@@ -162,6 +187,52 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
                 if not chunk:
                     break
                 self.wfile.write(chunk)
+
+    def _serve_audio_file(
+        self, path: Path, content_type: str, range_header: Optional[str]
+    ) -> None:
+        size = path.stat().st_size
+        if range_header is None:
+            self._send_headers(
+                200,
+                content_type,
+                size,
+                (("Accept-Ranges", "bytes"),),
+            )
+            start, remaining = 0, size
+        else:
+            try:
+                start, end = _parse_byte_range(range_header, size)
+            except ValueError:
+                self._send_headers(
+                    416,
+                    content_type,
+                    0,
+                    (
+                        ("Accept-Ranges", "bytes"),
+                        ("Content-Range", f"bytes */{size}"),
+                    ),
+                )
+                return
+            remaining = end - start + 1
+            self._send_headers(
+                206,
+                content_type,
+                remaining,
+                (
+                    ("Accept-Ranges", "bytes"),
+                    ("Content-Range", f"bytes {start}-{end}/{size}"),
+                ),
+            )
+
+        with path.open("rb") as source:
+            source.seek(start)
+            while remaining:
+                chunk = source.read(min(64 * 1024, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
 
     def _serve_static(self, request_path: str) -> None:
         filename = _STATIC_FILES.get(request_path)
@@ -186,6 +257,7 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
         root: Path,
         suffix: str,
         content_type: str,
+        range_header: Optional[str] = None,
     ) -> None:
         try:
             relative_path = _required_query_value(query, query_name)
@@ -213,7 +285,10 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
 
-        self._serve_file(path, content_type)
+        if suffix == ".mp3":
+            self._serve_audio_file(path, content_type, range_header)
+        else:
+            self._serve_file(path, content_type)
 
     def do_GET(self) -> None:
         request = urlsplit(self.path)
@@ -230,6 +305,7 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
                 self._config.vault_root,
                 ".mp3",
                 "audio/mpeg",
+                self.headers.get("Range"),
             )
         elif request.path == "/api/alignment":
             self._serve_vault_file(
@@ -437,6 +513,7 @@ def _render_annotation(record: AnnotationRecord) -> str:
     metadata = (
         ("annotation_id", record.annotation_id),
         ("book_ref", record.book_ref),
+        ("audio_path", record.audio_path),
         ("session_id", record.session_id),
         ("chapter", record.chapter),
         ("quote", record.quote),

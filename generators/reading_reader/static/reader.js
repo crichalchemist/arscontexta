@@ -453,6 +453,42 @@
     };
   }
 
+  function parseManualTimeRange(startValue, endValue) {
+    if (typeof startValue !== "string" || !startValue.trim()) {
+      throw new Error("Manual time range start is required.");
+    }
+    if (typeof endValue !== "string" || !endValue.trim()) {
+      throw new Error("Manual time range end is required.");
+    }
+    const start = Number(startValue);
+    const end = Number(endValue);
+    if (!Number.isFinite(start) || start < 0) {
+      throw new Error("Manual time range start must be a finite non-negative number.");
+    }
+    if (!Number.isFinite(end) || end <= start) {
+      throw new Error("Manual time range end must be greater than its start.");
+    }
+    return { start, end };
+  }
+
+  function safeAudioPath(value) {
+    if (typeof value !== "string" || !value.trim()) {
+      throw new Error("Load an audio path before saving.");
+    }
+    const path = value.trim();
+    const parts = path.split("/");
+    if (
+      path.startsWith("/") ||
+      path.includes("\\") ||
+      path.includes("\0") ||
+      /^[A-Za-z]:/.test(path) ||
+      parts.some((part) => !part || part === "." || part === "..")
+    ) {
+      throw new Error("Audio path must be a safe relative vault path.");
+    }
+    return path;
+  }
+
   function beginCapture(state, audioPosition) {
     if (!state || !state.passage) throw new Error("Select a passage before typing a thought.");
     if (!["automatic", "manual"].includes(state.mode)) {
@@ -463,6 +499,18 @@
     }
     if (!Number.isFinite(audioPosition) || audioPosition < 0) {
       throw new Error("Audio position is unavailable.");
+    }
+    if (state.mode === "automatic") {
+      const anchor = state.focus;
+      if (
+        !anchor ||
+        !Number.isFinite(anchor.start) ||
+        !Number.isFinite(anchor.end) ||
+        audioPosition < anchor.start ||
+        audioPosition > anchor.end
+      ) {
+        throw new Error("Automatic capture requires the current position within a confirmed anchor window.");
+      }
     }
     if (audioPosition < state.passage.start || audioPosition > state.passage.end) {
       throw new Error("Capture position must be within the confirmed passage range.");
@@ -493,6 +541,7 @@
     const filename = String(details.bookPath || "").split("/").pop() || "";
     const basename = filename.replace(/\.md$/i, "").trim();
     if (!basename) throw new Error("Load a Markdown book before saving.");
+    const audioPath = safeAudioPath(details.audioPath);
     const contextBefore = Array.isArray(passage.contextBefore) ? passage.contextBefore : [];
     const contextAfter = Array.isArray(passage.contextAfter) ? passage.contextAfter : [];
     const beforeCount = Math.min(2, contextBefore.length);
@@ -501,6 +550,7 @@
     return {
       annotation_id: details.annotationId,
       book_ref: `[[${basename}]]`,
+      audio_path: audioPath,
       session_id: details.sessionId,
       body: body.trim(),
       chapter: passage.chapter,
@@ -545,6 +595,7 @@
     let preparedAlignment = null;
     let alignmentStatus = "unavailable";
     let bookPath = "";
+    let audioPath = "";
     let token = "";
     let sessionId = "";
     let selectedState = null;
@@ -740,6 +791,11 @@
         prepared: preparedAlignment,
       });
       renderFocus(focusResult);
+      selectedState = {
+        ...focusResult,
+        mode: focusResult.state === "automatic" ? "automatic" : "manual",
+      };
+      captureState = null;
       const result = mapPlaybackTime({
         time: elements.audio.currentTime || 0,
         book,
@@ -748,8 +804,6 @@
         prepared: preparedAlignment,
       });
       if (result.passage && result.state === "automatic") {
-        selectedState = { mode: "automatic", passage: result.passage, state: result.state };
-        captureState = null;
         const sectionIndex = book.sections.findIndex(
           (candidate) => candidate.id === result.passage.sectionId,
         );
@@ -803,7 +857,7 @@
       event.preventDefault();
       try {
         bookPath = elements.bookPath.value.trim();
-        const audioPath = elements.audioPath.value.trim();
+        audioPath = elements.audioPath.value.trim();
         const sidecarPath = elements.alignmentPath.value.trim();
         if (!bookPath.toLowerCase().endsWith(".md")) throw new Error("Book path must end in .md.");
         if (!audioPath.toLowerCase().endsWith(".mp3")) throw new Error("Audio path must end in .mp3.");
@@ -879,9 +933,11 @@
         say("Select a paragraph before confirming its manual time range.", "warning");
         return;
       }
-      const start = Number(elements.rangeStart.value);
-      const end = Number(elements.rangeEnd.value);
       try {
+        const { start, end } = parseManualTimeRange(
+          elements.rangeStart.value,
+          elements.rangeEnd.value,
+        );
         selectedState = selectManualPassage(
           selectedState,
           selectedState.passage,
@@ -907,6 +963,7 @@
         const payload = buildAnnotationPayload(captureState, {
           body: elements.thought.value,
           bookPath,
+          audioPath,
           sessionId,
           annotationId: globalThis.crypto.randomUUID(),
         });
@@ -940,6 +997,7 @@
     mapTimeToFocus,
     mount,
     parseBook,
+    parseManualTimeRange,
     prepareAlignment,
     selectManualPassage,
     validSidecar,

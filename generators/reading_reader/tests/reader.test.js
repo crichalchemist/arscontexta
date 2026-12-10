@@ -9,6 +9,7 @@ const {
   mapPlaybackTime,
   mapTimeToFocus,
   parseBook,
+  parseManualTimeRange,
   prepareAlignment,
   selectManualPassage,
 } = require("../static/reader.js");
@@ -364,6 +365,31 @@ test("manual selection and pause-for-typing retain the exact confirmed passage",
   assert.equal(capture.passage.text, "A heron waits beside the bank.");
 });
 
+test("automatic capture rejects a stale paragraph selection when playback is in an anchor gap", () => {
+  const book = parseBook(markdown);
+  const alignment = sidecar([
+    anchor("Opening", 0, "river", 6, 6.2),
+    anchor("Opening", 0, "bends", 6.8, 7),
+  ]);
+  const previouslySelected = mapTimeToFocus({
+    time: 6.1,
+    book,
+    sidecar: alignment,
+    alignmentStatus: "current",
+  });
+
+  assert.equal(previouslySelected.state, "automatic");
+  assert.equal(beginCapture(previouslySelected, 6.1).capturePosition, 6.1);
+  assert.throws(() => beginCapture(previouslySelected, 6.5), /confirmed anchor window/i);
+});
+
+test("manual range parsing rejects blank start or end before numeric conversion", () => {
+  assert.throws(() => parseManualTimeRange("", "12"), /start.*required/i);
+  assert.throws(() => parseManualTimeRange("10", ""), /end.*required/i);
+  assert.throws(() => parseManualTimeRange(" ", "12"), /start.*required/i);
+  assert.deepEqual(parseManualTimeRange("10", "12"), { start: 10, end: 12 });
+});
+
 test("annotation payload preserves manual source and audio provenance per thought", () => {
   const book = parseBook(markdown);
   const selected = selectManualPassage(
@@ -375,6 +401,7 @@ test("annotation payload preserves manual source and audio provenance per though
   const payload = buildAnnotationPayload(capture, {
     body: "The patience of the heron feels deliberate.",
     bookPath: "books/River.md",
+    audioPath: "books/River.mp3",
     sessionId: "session-7",
     annotationId: "thought-9",
   });
@@ -382,6 +409,7 @@ test("annotation payload preserves manual source and audio provenance per though
   assert.deepEqual(payload, {
     annotation_id: "thought-9",
     book_ref: "[[River]]",
+    audio_path: "books/River.mp3",
     session_id: "session-7",
     body: "The patience of the heron feels deliberate.",
     chapter: "Opening",
@@ -393,6 +421,28 @@ test("annotation payload preserves manual source and audio provenance per though
     context_before: ["The quiet river bends east."],
     context_after: [],
   });
+});
+
+test("annotation payload requires a safe vault-relative audio source path", () => {
+  const paragraph = parseBook(markdown).chapters[0].paragraphs[0];
+  const capture = beginCapture(
+    selectManualPassage({}, paragraph, { start: 10, end: 12, confirmed: true }),
+    11,
+  );
+  const details = {
+    body: "Thought",
+    bookPath: "books/River.md",
+    sessionId: "session-7",
+    annotationId: "thought-11",
+  };
+
+  assert.throws(() => buildAnnotationPayload(capture, details), /audio.*path/i);
+  for (const audioPath of ["/outside.mp3", "../outside.mp3", "C:\\outside.mp3"]) {
+    assert.throws(
+      () => buildAnnotationPayload(capture, { ...details, audioPath }),
+      /audio.*relative|audio.*path/i,
+    );
+  }
 });
 
 test("manual capture rejects an unconfirmed range or a position outside it", () => {
