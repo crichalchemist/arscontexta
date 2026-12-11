@@ -2,23 +2,25 @@
 
 from __future__ import annotations
 
+import argparse
 from dataclasses import asdict
 import functools
 import hashlib
 import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
 import os
 from pathlib import Path, PureWindowsPath
 import re
 import secrets
+import sys
 import tempfile
 import threading
-from typing import Dict, Optional, Tuple, Union
+from typing import Dict, Optional, Sequence, Tuple, Union
 from urllib.parse import parse_qs, urlsplit
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from generators.reading_reader.contracts import AnnotationRecord
+from .contracts import AnnotationRecord
 
 
 _MAX_ANNOTATION_BYTES = 1_048_576
@@ -538,6 +540,7 @@ def create_server(
     data_directory: Union[str, Path],
     static_directory: Union[str, Path],
     port: int = 0,
+    annotation_directory: Optional[Union[str, Path]] = None,
 ) -> Tuple[ThreadingHTTPServer, str]:
     """Create a loopback-only reader server and return it with its write token."""
     root = Path(vault_root).resolve(strict=True)
@@ -546,7 +549,12 @@ def create_server(
     data_root = _config_directory(root, data_directory, "data directory")
     static_root = _config_directory(root, static_directory, "static directory")
     alignment_root = _create_data_directory(root, data_root, "alignments")
-    annotation_root = _create_data_directory(root, data_root, "annotations")
+    if annotation_directory is None:
+        annotation_root = _create_data_directory(root, data_root, "annotations")
+    else:
+        annotation_root = _config_directory(
+            root, annotation_directory, "annotation directory"
+        )
     token = secrets.token_urlsafe(32)
     config = _ReaderConfig(
         root,
@@ -558,3 +566,39 @@ def create_server(
     handler = functools.partial(_ReaderRequestHandler, config=config)
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     return server, token
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Run the local reader using explicit generated-vault paths."""
+    parser = argparse.ArgumentParser(description="Run the local synchronized reader.")
+    parser.add_argument("--vault-root", required=True, type=Path)
+    parser.add_argument("--data-directory", required=True)
+    parser.add_argument("--static-directory", required=True)
+    parser.add_argument("--annotation-directory", required=True)
+    parser.add_argument("--port", type=int, default=0)
+    arguments = parser.parse_args(argv)
+    try:
+        server, _ = create_server(
+            arguments.vault_root,
+            arguments.data_directory,
+            arguments.static_directory,
+            port=arguments.port,
+            annotation_directory=arguments.annotation_directory,
+        )
+    except (OSError, PermissionError, ValueError) as error:
+        sys.stderr.write(f"error: {error}\n")
+        return 1
+
+    host, port = server.server_address[:2]
+    print(f"Local reader listening at http://{host}:{port}/")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -15,7 +15,7 @@ from typing import Optional, Sequence, TextIO, Tuple
 
 import yaml
 
-from generators.reading_reader.contracts import AnnotationRecord
+from .contracts import AnnotationRecord
 
 
 _DEFAULT_ANNOTATION_DIRECTORY = ".reading-reader/annotations"

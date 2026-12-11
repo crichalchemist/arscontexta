@@ -1,4 +1,5 @@
 import hashlib
+import inspect
 import json
 from pathlib import Path
 import tempfile
@@ -347,6 +348,39 @@ class ReadingReaderServerTests(unittest.TestCase):
 
         self.assertEqual(status, 403)
         self.assertEqual(outside.read_text(encoding="utf-8"), "untouched")
+
+    def test_annotations_use_configured_inbox_separate_from_reader_sidecars(self):
+        inbox = self.vault / "thoughts"
+        inbox.mkdir()
+        self.assertIn("annotation_directory", inspect.signature(create_server).parameters)
+        server, token = create_server(
+            self.vault,
+            self.data,
+            self.static,
+            annotation_directory="thoughts",
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, port = server.server_address[:2]
+        request = Request(
+            f"http://{host}:{port}/api/annotations",
+            data=json.dumps(self.annotation_payload()).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "X-Reader-Session": token,
+            },
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=5) as response:
+                self.assertEqual(response.status, 201)
+            self.assertTrue((inbox / "thought-1.md").is_file())
+            self.assertTrue((self.data / "alignments").is_dir())
+            self.assertFalse((self.data / "annotations" / "thought-1.md").exists())
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
 
 
 if __name__ == "__main__":

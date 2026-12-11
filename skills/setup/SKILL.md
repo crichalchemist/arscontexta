@@ -556,6 +556,7 @@ engine_version: "1.0.0"
 - [x] session-rhythm -- always included (always)
 - [x] templates -- always included (always)
 - [x] ethical-guardrails -- always included (always)
+[ ] audio-reading -- optional; include only after explicit opt-in and confirmation of paired Markdown text and audio files
 [List all conditional blocks with inclusion/exclusion rationale]
 
 ## Coherence Validation Results
@@ -631,6 +632,8 @@ Step 1: Read generator template for the platform.
 Step 2: Select feature blocks from ${CLAUDE_PLUGIN_ROOT}/generators/features/.
   Always-included blocks (11): wiki-links, processing-pipeline, schema, maintenance, self-evolution, methodology-knowledge, session-rhythm, templates, ethical-guardrails, helper-functions, graph-analysis
   Conditional blocks: based on derived dimensions (see Active Feature Blocks in derivation.md)
+  Ask directly whether the user wants the optional local-only synchronized reader. It is disabled by default; enable only after an explicit yes AND confirmation of at least one paired Markdown reading text and audio file. Record false if either condition is absent or the user declines.
+  When disabled, exclude the audio-reading feature block, every reader-specific setup instruction, and all reader assets.
 
 Step 3: Process blocks SEQUENTIALLY. For each selected block:
   a. Read the block file
@@ -657,6 +660,7 @@ Step 4: Compose in canonical block order:
   15. ethical-guardrails -- Behavioral constraints
   16. helper-functions -- Utility scripts (always included)
   17. graph-analysis -- Graph intelligence and query patterns (always included)
+  18. audio-reading -- Local synchronized reading and annotation capture (only when explicitly enabled with paired text/audio)
 
 Step 5: Cross-reference elimination.
   If a block is excluded, scan remaining blocks for references to excluded concepts and remove or rephrase:
@@ -665,6 +669,7 @@ Step 5: Cross-reference elimination.
   - self-space excluded -> references to self/identity.md route to ops/ equivalents
   - atomic-notes excluded -> simplify atomicity references to general note guidance
   - multi-domain excluded -> remove cross-domain references
+  - audio-reading excluded -> remove reading-specific source types, reader setup, and reader asset references
 
 Step 6: Add required sections that are NOT from feature blocks:
   a. Header with philosophy statement and domain identity
@@ -1048,6 +1053,7 @@ features:
   processing-pipeline: [true | false]
   sleep-processing: [true | false]
   voice-capture: false
+  audio-reading: false  # true only after explicit opt-in and paired text/audio
 
 processing_tier: auto    # auto | 1 | 2 | 3 | 4
 
@@ -1479,6 +1485,55 @@ Create the directory `ops/lib/` in the vault, then copy **all three** of these i
 If any check fails, **report it prominently in the generation output and name `/arscontexta:upgrade` as the repair — then continue generating.** Do not abort the run: a half-built vault (hooks written, no Hub MOC, no templates) is a worse and less recoverable state than a complete vault missing one file, and `/arscontexta:upgrade` restores both libraries on demand. What must not happen is silence. Every generated `/stats` and `/graph` sources the link library and exits 1 without it; `/next`, `/rethink` and `/stats` source the frontmatter library and exit 1 without it. An unreported skipped copy ships a vault whose link and density figures — or whose observation and tension counts — are unavailable from the first day.
 
 ---
+
+##### Optional Synchronized Reader (only when audio-reading is enabled)
+
+Do not create this directory or include reader directions when the user declined the feature or
+does not have paired Markdown text and audio. For an enabled feature, create `ops/reading-reader/`,
+`ops/reading-reader/runtime/`, `ops/reading-reader/runtime/alignments/`, and
+`ops/reading-reader/models/`. Ensure the already-derived `{vocabulary.inbox}` directory exists.
+Copy `__init__.py`, `alignment.py`, `contracts.py`, `dependencies.py`, `server.py`, `session.py`,
+and the complete `static/` directory from `${CLAUDE_PLUGIN_ROOT}/generators/reading_reader/` into
+`ops/reading-reader/reader/`; copy the versioned reader package and `manifest.yaml` together, with
+the manifest beside the package. Copy `launch.sh` and
+`launch.cmd` into `ops/reading-reader/` and substitute the actual inbox value from
+`ops/derivation-manifest.md` for `{vocabulary.inbox}` in both launchers. Keep the manifest and
+versioned reader package together; verify each package module, all static assets, both launchers,
+and the manifest exist after copying.
+
+The launchers must use only `ops/reading-reader/.venv` and fail loudly if its platform-specific
+Python executable is absent; they must never fall back to system Python. Create the isolated
+environment without pip or third-party packages (`python3 -m venv --without-pip
+ops/reading-reader/.venv` on macOS/Linux; `py -3 -m venv --without-pip
+ops/reading-reader/.venv` on Windows), then run its preflight against the actual `PATH` before
+proposing optional setup. On macOS/Linux, inspect `command -v python3` and `python3 --version`;
+on Windows, inspect `where python` and `py -3 --version`. Use the isolated interpreter for the
+packaged preflight and PyYAML availability:
+
+```text
+# macOS/Linux
+ops/reading-reader/.venv/bin/python -c 'import sys, importlib.util, importlib.metadata; sys.path.insert(0, "ops/reading-reader"); from reader.dependencies import check_dependencies; print(check_dependencies()); print("PyYAML: " + importlib.metadata.version("PyYAML") if importlib.util.find_spec("yaml") else "PyYAML missing: PyYAML>=6.0,<7")'
+
+# Windows
+ops\reading-reader\.venv\Scripts\python.exe -c "import sys, importlib.util, importlib.metadata; sys.path.insert(0, 'ops/reading-reader'); from reader.dependencies import check_dependencies; print(check_dependencies()); print('PyYAML: ' + importlib.metadata.version('PyYAML') if importlib.util.find_spec('yaml') else 'PyYAML missing: PyYAML>=6.0,<7')"
+```
+
+The preflight reports the resolved executable path and actual version (or the precise missing,
+incompatible, or probe-error reason), manual-mode availability, and model name, provider, URL,
+license, and expected bytes. Show those exact results and the manifest's `PyYAML` review/queue
+requirement to the user. Ask separately for explicit approval before installing PyYAML or building
+the optional alignment executable, and obtain a distinct explicit approval before downloading
+model data. Install only within `.venv`; store the model only under
+`ops/reading-reader/models/`. Do nothing for a declined action. Recheck installed versions and
+model presence afterward. If any action fails, report its command/action and exact failure,
+leave automatic alignment disabled, and keep the clearly labeled manual capture mode available.
+
+The reader only reads the selected Markdown and audio paths. Keep books and audio in their
+user-chosen locations, keep alignment sidecars/runtime state/model cache under `ops/reading-reader/`,
+and write annotations directly to `{vocabulary.inbox}`. Preserve the existing queue reservation
+and per-annotation task handoff when the user confirms review and queueing.
+Preserve the executable bit on `launch.sh`; never generate a launcher that installs dependencies
+or downloads model data on startup.
 
 #### Step 11: Hub MOC
 

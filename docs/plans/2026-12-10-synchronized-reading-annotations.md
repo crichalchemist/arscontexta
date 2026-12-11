@@ -227,6 +227,8 @@ Copy versioned reader assets and a manifest into a generated-vault operational d
 
 Use a fixture vault with no optional dependencies and a fixture with all mocked dependencies. Verify manual capture remains available, no installation runs without approval, and vaults that decline the feature receive no reader assets or reader instructions.
 
+**Task 8 implementation result:** Added the opt-in `audio-reading` feature block and generation/setup rules, conditional `reading-annotation` provenance, paired reader assets and dependency manifest, and isolated platform launchers. Generated usage passes the derived inbox path to both capture and review; runtime alignment data and model cache remain under `ops/reading-reader/`. Validation passed: 56 reader Python tests, 17 synthetic Node tests, and 13 shell assertions under both Bash and zsh. The packaged-layout test imports a copied reader without the generator repository, and the server test confirms annotations land in the configured inbox while alignments stay in operational storage. The Windows launcher was not executed on macOS; Task 9 can extend the shell suite and validate it on Windows.
+
 ## Task 9: Cross-Platform and Repository Validation
 
 **Files:**

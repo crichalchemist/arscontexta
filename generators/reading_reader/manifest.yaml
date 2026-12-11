@@ -1,0 +1,20 @@
+schema_version: 1
+reader_version: "1.0"
+python:
+  minimum_version: "3.9"
+  runtime_packages:
+    - name: PyYAML
+      requirement: "PyYAML>=6.0,<7"
+optional_alignment:
+  executable: whisper-cli
+  minimum_version: "1.9.6"
+  required_for: automatic alignment
+  installation_requires_explicit_approval: true
+  model:
+    name: base.en
+    provider: ggerganov/whisper.cpp
+    url: https://huggingface.co/ggerganov/whisper.cpp
+    license: MIT
+    expected_size_bytes: 148897792
+    cache_directory: ops/reading-reader/models
+    download_requires_separate_explicit_approval: true

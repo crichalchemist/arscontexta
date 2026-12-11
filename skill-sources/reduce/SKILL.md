@@ -194,7 +194,9 @@ If NO -> skip (RARE for domain-relevant sources — verify it is truly off-topic
 
 ### Reading annotation provenance
 
-When the source task points to an individual reading annotation, read its YAML frontmatter as the
+This source type is generated only when synchronized reading was explicitly enabled; otherwise
+`reading-annotation` is not part of the provenance contract. When the source task points to an
+individual reading annotation, read its YAML frontmatter as the
 primary provenance record. For every claim or enrichment extracted from it, retain a citation to
 the annotation path and annotation ID, linked book, chapter, exact quote, audio path, passage start
 and end, capture position, alignment mode, and shared session ID. Copy those values from the
