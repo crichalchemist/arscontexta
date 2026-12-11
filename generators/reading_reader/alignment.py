@@ -23,7 +23,7 @@ from .contracts import (
 
 _HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _WORD_RE = re.compile(r"\w+(?:['’]\w+)*", re.UNICODE)
-_SPECIAL_TOKEN_RE = re.compile(r"(?:\[_[^\]]+_\]|<\|[^|]+\|>)")
+_SPECIAL_TOKEN_RE = re.compile(r"(?:\[_[^\]]+\]|<\|[^|]+\|>)")
 _DEFAULT_CONFIDENCE = 0.65
 _DEFAULT_LOOKAHEAD = 20
 _MIN_SEQUENCE_WORDS = 3

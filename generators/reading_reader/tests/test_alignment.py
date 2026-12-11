@@ -329,6 +329,46 @@ class AlignmentBuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "offsets"):
             parse_whisper_json(payload)
 
+    def test_real_whisper_timestamp_tokens_do_not_reject_the_transcript(self):
+        # Token shape copied from real whisper.cpp 1.9.5 --output-json-full output:
+        # zero-length special tokens such as [_BEG_] and [_TT_106] bracket the words.
+        def token(text, start, end, p):
+            return {"text": text, "offsets": {"from": start, "to": end}, "p": p}
+
+        payload = json.dumps(
+            {
+                "transcription": [
+                    {
+                        "tokens": [
+                            token("[_BEG_]", 0, 0, 0.996163),
+                            token(" The", 50, 120, 0.935208),
+                            token(" quiet", 240, 520, 0.929382),
+                            token(" fox", 640, 730, 0.779532),
+                            token(" crossed", 730, 1200, 0.96369),
+                            token(" the", 1200, 1400, 0.999094),
+                            token(" garden", 1400, 1800, 0.817094),
+                            token(" wall", 1800, 2090, 0.877291),
+                            token(".", 2090, 2120, 0.911013),
+                            token("[_TT_106]", 2120, 2120, 0.147784),
+                        ]
+                    }
+                ]
+            }
+        )
+
+        words = parse_whisper_json(payload)
+
+        self.assertEqual(
+            [word.text for word in words],
+            ["The", "quiet", "fox", "crossed", "the", "garden", "wall"],
+        )
+        markdown = "# Opening\n\nThe quiet fox crossed the garden wall.\n"
+        result = build_alignment(
+            markdown, b"audio", words, engine="whisper.cpp", engine_version="1.9.5"
+        )
+        self.assertEqual(alignment_coverage(markdown, result.sidecar), 1.0)
+        self.assertEqual(len(result.sidecar.anchors), 7)
+
     def test_runs_whisper_cli_with_full_json_and_temporary_output(self):
         whisper_json = json.dumps(
             {
