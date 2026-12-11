@@ -1500,6 +1500,8 @@ the manifest beside the package. Copy `launch.sh` into `ops/reading-reader/` and
 actual inbox value from `ops/derivation-manifest.md` for `{vocabulary.inbox}` in it. Keep the
 manifest and versioned reader package together; verify each package module, all static assets, the
 launcher, and the manifest exist after copying. The reader supports Linux and macOS only.
+Automatic alignment supports English audio only (the `base.en` model); a non-English book fails
+the coverage floor.
 
 The launcher must use only `ops/reading-reader/.venv` and fail loudly if `.venv/bin/python` is
 absent; it must never fall back to system Python. Create the isolated environment without pip or
@@ -1523,7 +1525,8 @@ manifest's `PyYAML` review/queue requirement to the user.
 reports it missing or incompatible, show the reason and the install commands for the user to run
 themselves: `brew install whisper.cpp` (Homebrew on macOS or Linux), or build whisper.cpp from its
 upstream source. Whether a packaged build meets the manifest's minimum version is not verified, so
-rerun the preflight afterward and report what it finds.
+rerun the preflight afterward and report what it finds. Compatible means an executable at or above
+the manifest's minimum version; compatibility is judged by version alone.
 
 Ask for explicit approval before installing PyYAML into `.venv`, which `reader.session` needs for
 review and queueing. Install only within `.venv`. Review-and-queue also runs the vault's

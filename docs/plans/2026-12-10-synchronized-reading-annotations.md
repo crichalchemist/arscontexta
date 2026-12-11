@@ -280,13 +280,19 @@ Suite counts, each run once on 2026-12-11: 93 reader Python tests, 28 Node tests
 
 Measured about the model and `whisper-cli`:
 - The owner approved the `base.en` model download. It was downloaded once with the branch's own `download_model` into a cache outside the repo. Size 147964211 bytes and the SHA-256 both verified, so the real download path ran once.
-- No `whisper-cli` was on PATH on the macOS 13 development machine. A copy built by another tool (hyperframes) sits outside PATH and reports `1.9.5-dev`, below the 1.9.6 floor. It supports `--output-json-full` and `--output-file`. The 1.9.6 floor is the version of the source the spike built, not a known incompatibility.
-- Homebrew's `whisper.cpp` formula is 1.9.6. On macOS 13 it builds from source with 26 dependencies, because there is no bottle. That install was in progress when this note was written. The old formula name `whisper-cpp` is an alias; `brew install whisper-cli` fails.
+- No `whisper-cli` was on PATH on the macOS 13 development machine. A copy built by another tool (hyperframes) sits outside PATH and reports `1.9.5-dev`, below the 1.9.6 floor. It supports `--output-json-full` and `--output-file`. The 1.9.6 floor is the version of the source the spike built, not a known incompatibility. The floor is now 1.9.5; see the real-inference results below.
+- Homebrew's `whisper.cpp` formula is 1.9.6. On macOS 13 it builds from source with 26 dependencies, because there is no bottle. That install was in progress when this note was written; it later failed (macOS 13 is Homebrew Tier 3 with no bottles, and a build dependency failed). The old formula name `whisper-cpp` is an alias; `brew install whisper-cli` fails.
+
+Real inference, measured 2026-12-11:
+- Real inference ran with the hyperframes `whisper-cli` 1.9.5-dev and the verified `base.en` model, on a clip generated with macOS `say` from a synthetic sentence (not a real book), on CPU via `-ng`.
+- With the default backend, the Metal-enabled build crashed in ggml-metal (`GGML_ASSERT(buf_src)`) on this Intel Mac, and the job failed loudly with whisper's error. The reader does not pass `-ng`; see the design's Known limitations.
+- On CPU the transcript was exact, but the reader rejected it: the special-token pattern missed zero-length timestamp tokens such as `[_TT_106]`. That parser bug is fixed, with a regression test built from the real token shape; the same transcript now aligns with coverage 1.0 and 7 anchors.
+- The `whisper-cli` floor is now 1.9.5, and the build enforces it before transcribing.
 
 Not verified:
-- Real inference. No real alignment has run end to end.
-- The browser end-to-end of the Align flow. It has not run yet.
+- Real inference on a real book or audiobook, and on any machine or backend other than the one above.
+- The browser click-through of the Align flow. The HTTP-level flow ran with a fake `whisper-cli`; the DOM click-through has not.
 - Packaged `whisper-cli` versions beyond Homebrew's.
 - The queue-lock race (CI run 48828900332).
 - The provisional coverage floor of 0.5 and the build timeout of 3600 s.
-- The audio-reading suite total (31) is pinned in `CONTRIBUTING.md` and `docs/verification.md` by review only; `reference/check-doc-claims.sh` does not gate it.
+- The audio-reading suite total (33 since the English-only assertions) is pinned in `CONTRIBUTING.md` and `docs/verification.md` by review only; `reference/check-doc-claims.sh` does not gate it.

@@ -123,6 +123,14 @@ assert_contains \
   generators/features/audio-reading.md \
   'Capture happens only in the reader' \
   'capture happens only in the reader'
+assert_contains \
+  generators/features/audio-reading.md \
+  'Automatic alignment supports English audio only' \
+  'feature block states automatic alignment is English only'
+assert_contains \
+  skills/setup/SKILL.md \
+  'Automatic alignment supports English audio only' \
+  'setup states automatic alignment is English only'
 assert_not_contains \
   skills/setup/SKILL.md \
   'optional alignment executable' \

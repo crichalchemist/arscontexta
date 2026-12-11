@@ -25,6 +25,8 @@ Do not silently label manual capture as synchronized alignment. An unavailable o
 dependency is a visible setup result, not a reason to block manual reading and annotation.
 Capture happens only in the reader, in automatic or manual mode. A sidecar is built from the
 reader's "Align this book" action, which needs a compatible `whisper-cli` and the verified model.
+Compatible means an executable at or above the manifest's minimum version; compatibility is judged
+by version alone, and the reader checks it again before each build.
 
 ## Generated reader layout
 
@@ -42,6 +44,8 @@ isolated Python environment and fail with an explicit message if that environmen
 never fall back to a global Python installation. It passes the `whisper-cli` found on `PATH`, if
 any, and the model path under `ops/reading-reader/models/`. The local service binds only to
 loopback. Keep the browser session local and do not expose the service to a network interface.
+Automatic alignment supports English audio only (the `base.en` model); a non-English book fails
+the coverage floor.
 
 ## Optional dependency approval
 

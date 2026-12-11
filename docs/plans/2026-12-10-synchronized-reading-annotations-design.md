@@ -98,7 +98,7 @@ These fill gaps the decisions leave. They are defaults for the plan to adopt or 
 - The sidecar is written atomically (temp file, then rename), and the previous sidecar stays in use until the new one is complete.
 - The builder gets a timeout. If the server exits mid-build, no partial sidecar remains and the next launch reports no build in progress.
 - The model is downloaded from `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin`, the URL whisper.cpp's `models/download-ggml-model.sh` builds at commit `1cffd26`, into `ops/reading-reader/models/ggml-base.en.bin`. A present file is necessary but not sufficient: verifying size and checksum against values measured from that URL is required before the model counts as approved and present.
-- "Compatible `whisper-cli`" is currently judged by version alone: 1.9.6 or later (the source the spike built). A capability probe on a short bundled WAV is planned but not implemented; see Known limitations. Whether packaged builds meet that floor is unverified.
+- "Compatible `whisper-cli`" means an executable at or above the minimum version, currently 1.9.5, judged by version alone. The floor was lowered from 1.9.6 (the source the spike built) on 2026-12-11, after a real-inference run with a 1.9.5-dev build transcribed correctly on CPU. The reader probes the version before each build and fails the build, naming both versions, when the executable is below the floor. A capability probe on a short bundled WAV is planned but not implemented; see Known limitations. Whether packaged builds meet that floor is unverified.
 
 ### Files this revision makes obsolete
 
@@ -110,9 +110,12 @@ Not exhaustive; these were found by the 2026-12-11 reviews.
 - In CI the queue lock once admitted two concurrent writers (both reported "task added", and one rename lost its shared temp file): run 48828900332 on `crichalchemist/arscontexta`. It does not reproduce locally or in a Linux container, and the lock predates this feature.
 - An annotation quote containing C1 control or DEL characters is written raw, and the session's YAML parsing later fails on it.
 - The reader mints a new annotation ID per Save click, so a retry after a lost response can duplicate a record.
-- The alignment status call hashes the whole MP3 on every request.
+- The MP3 is hashed in full on every alignment status request and every alignment request.
+- The 3600 s build timeout is provisional and likely too short for a full audiobook on a CPU-only machine; this is unmeasured. The server accepts `--build-timeout-seconds`, but `launch.sh` does not pass it.
+- Quitting the server mid-build leaves `whisper-cli` running, along with its temporary directory.
+- On an Intel Mac, a Metal-enabled `whisper-cli` build (1.9.5-dev, measured 2026-12-11) crashes in ggml-metal with `GGML_ASSERT(buf_src)`, so Align fails loudly with whisper's error. The same binary transcribes correctly with `-ng` (CPU). The reader does not pass `-ng`, because the user's own build chooses its backend (decision 2); an owner decision on this is pending.
 - The confidence threshold (`0.65`) and the anchor policy were chosen in code without the controlled fixture this spec requires, and no OS/backend matrix has been measured. All three are provisional until a real model run measures them.
-- Compatibility is checked by version only. The design above calls for a capability probe on a short bundled WAV; none exists, so a `whisper-cli` at or above 1.9.6 that lacks a needed flag or output format is not detected before a build.
+- Compatibility is checked by version only. The design above calls for a capability probe on a short bundled WAV; none exists, so a `whisper-cli` at or above 1.9.5 that lacks a needed flag or output format is not detected before a build.
 
 ## Validation Criteria
 
@@ -125,7 +128,7 @@ Not exhaustive; these were found by the 2026-12-11 reviews.
 - Declining model download causes no model-download side effects and leaves clearly labeled manual capture available.
 - Approved Python packages install only into the isolated feature environment and pass post-install version checks. Setup never offers to build or install `whisper-cli`.
 - Setup checks and reader launch behavior are verified on Linux and macOS (the supported systems) before claiming support for either.
-- Wiring without a model: a fake `whisper-cli` on `PATH` answers `--version` with 1.9.6 or later and, given `--output-file <prefix>`, writes `<prefix>.json` whose words match the fixture book; a placeholder model file is present. Choosing Align writes a sidecar named from the pair's fingerprints with at least one anchor, and the reader switches to automatic mode and shows its coverage without a reload. A fake that exits non-zero, or whose words do not match the book, reports its exact cause, writes no sidecar, and leaves the reader in manual mode. The controlled real-model fixture above remains gated on model approval.
+- Wiring without a model: a fake `whisper-cli` on `PATH` answers `--version` with 1.9.5 or later and, given `--output-file <prefix>`, writes `<prefix>.json` whose words match the fixture book; a placeholder model file is present. Choosing Align writes a sidecar named from the pair's fingerprints with at least one anchor, and the reader switches to automatic mode and shows its coverage without a reload. A fake that exits non-zero, or whose words do not match the book, reports its exact cause, writes no sidecar, and leaves the reader in manual mode. The controlled real-model fixture above remains gated on model approval.
 - Mode rule, both directions: with `whisper-cli` and the model present but no sidecar, the reader is in manual mode; with a matching sidecar and no `whisper-cli` on `PATH`, it is in automatic mode.
 - A build below the coverage floor writes no sidecar and is reported as a failure.
 - Loading a pair finds its sidecar without the user typing a path; changing either source file makes that sidecar no longer apply.
