@@ -96,8 +96,9 @@ class PackagedReaderTests(unittest.TestCase):
                     (
                         "import sys; "
                         f"sys.path.insert(0, {str(operational_root)!r}); "
-                        "import reader.alignment, reader.contracts, "
-                        "reader.dependencies, reader.server, reader.session; "
+                        "import reader.alignment, reader.build_jobs, reader.contracts, "
+                        "reader.dependencies, reader.server, reader.session, "
+                        "reader.sidecar_index; "
                         "assert not any(name == 'generators' or "
                         "name.startswith('generators.') for name in sys.modules)"
                     ),

@@ -173,6 +173,15 @@ def _status_for(spec: DependencySpec, path: Optional[str]) -> DependencyStatus:
     )
 
 
+def whisper_cli_version(executable: str) -> str:
+    """Return the version whisper-cli reports, or raise with the reason it could not be read."""
+    spec = next(item for item in DEPENDENCY_SPECS if item.name == "whisper-cli")
+    status = _status_for(spec, executable)
+    if status.version is None:
+        raise RuntimeError(status.reason)
+    return status.version
+
+
 def check_dependencies(path: Optional[str] = None) -> PreflightReport:
     """Inspect PATH and version output without installing or downloading anything."""
     statuses = tuple(

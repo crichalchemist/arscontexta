@@ -576,6 +576,7 @@ def run_whisper_cli(
     audio: Path,
     *,
     runner: Optional[WhisperRunner] = None,
+    timeout_seconds: Optional[float] = None,
 ) -> Tuple[TranscriptWord, ...]:
     """Run whisper.cpp with token-level JSON output inside a temporary directory."""
     executable_path = _existing_file(executable, "whisper-cli")
@@ -602,6 +603,7 @@ def run_whisper_cli(
                 capture_output=True,
                 text=True,
                 check=False,
+                timeout=timeout_seconds,
             )
         except OSError as error:
             raise RuntimeError(f"failed to execute whisper-cli: {error}") from error
