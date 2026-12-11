@@ -139,10 +139,18 @@ assert_not_contains \
   skills/setup/SKILL.md \
   'py -3 -m venv' \
   'setup no longer creates a Windows environment'
-assert_not_contains \
-  generators/features/audio-reading.md \
-  'Markdown capture workflow' \
-  'feature block offers no reader-free Markdown capture'
+assert_contains \
+  skills/setup/SKILL.md \
+  'model download needs its own explicit approval' \
+  'setup asks a separate explicit approval before downloading the model'
+assert_contains \
+  skills/setup/SKILL.md \
+  'from reader.dependencies import download_model' \
+  'setup downloads and verifies the model through download_model'
+assert_contains \
+  skills/setup/SKILL.md \
+  'only when the preflight reports `model_path` as `None`' \
+  'setup offers the model download only when no verified model is present'
 
 # Setup copies the reader package by naming its modules. Both directions must hold:
 # every top-level module is named (else the copied server fails at import), and

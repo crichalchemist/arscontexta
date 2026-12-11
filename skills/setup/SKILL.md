@@ -1531,8 +1531,11 @@ review and queueing. Install only within `.venv`. Review-and-queue also runs the
 import PyYAML, tell the user review-and-queue is unavailable until they install `PyYAML>=6.0,<7`
 for that `python3`; setup does not install it there.
 
-The model download needs a distinct explicit approval. After that approval, download and verify it
-with the isolated interpreter; it checks the size and SHA-256 and installs nothing on a mismatch:
+Offer the model download only when the preflight reports `model_path` as `None`, meaning no
+verified model is in `ops/reading-reader/models/`. When `model_path` names a file, the model is
+already verified; do not offer it again. The model download needs its own explicit approval. After
+that approval, download and verify it with the isolated interpreter; it checks the size and SHA-256
+and installs nothing on a mismatch:
 
 ```text
 ops/reading-reader/.venv/bin/python -c 'import sys; from pathlib import Path; sys.path.insert(0, "ops/reading-reader"); from reader.dependencies import download_model; print(download_model(Path("ops/reading-reader/models")))'
