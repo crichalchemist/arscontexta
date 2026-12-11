@@ -1,22 +1,28 @@
 import hashlib
 import inspect
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from generators.reading_reader import server as server_module
 from generators.reading_reader.alignment import (
     TranscriptWord,
     build_alignment,
     save_sidecar,
     sidecar_filename,
 )
+from generators.reading_reader.dependencies import MODEL_SPEC
 from generators.reading_reader.server import create_server
 from generators.reading_reader.sidecar_index import record_sidecar
+# Imported as a module so its test class is not collected a second time here.
+from generators.reading_reader.tests import test_build_jobs as build_fixtures
 
 
 class ReadingReaderServerTests(unittest.TestCase):
@@ -64,6 +70,60 @@ class ReadingReaderServerTests(unittest.TestCase):
 
     def status_query(self):
         return urlencode({"book": "books/Book.md", "audio": "books/Book.mp3"})
+
+    def restart_server(self, **options):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+        self.server, self.token = create_server(
+            self.vault, self.data, self.static, **options
+        )
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        host, port = self.server.server_address[:2]
+        self.base_url = f"http://{host}:{port}"
+
+    def restart_with_aligner(self, *, timeout_seconds=10.0):
+        """Serve with the fake whisper-cli and a correctly sized model file."""
+        outside = self.vault.parent
+        whisper_cli = outside / "whisper-cli"
+        whisper_cli.write_text(build_fixtures.FAKE_WHISPER_CLI, encoding="utf-8")
+        whisper_cli.chmod(0o755)
+        model = outside / "ggml-base.en.bin"
+        with model.open("wb") as handle:
+            handle.truncate(MODEL_SPEC.expected_size_bytes)
+        self.restart_server(
+            whisper_cli=whisper_cli,
+            model_path=model,
+            build_timeout_seconds=timeout_seconds,
+        )
+
+    def use_transcribed_book(self):
+        """Make the book say exactly what the fake whisper-cli transcribes."""
+        self.book_path.write_bytes(build_fixtures.BOOK_BYTES)
+
+    def fake_env(self, mode=""):
+        self.counter = self.vault.parent / "whisper-runs"
+        return patch.dict(
+            os.environ,
+            {
+                "FAKE_MODE": mode,
+                "FAKE_BOOK": str(self.book_path),
+                "FAKE_COUNTER": str(self.counter),
+            },
+        )
+
+    def request_build(self, *, token, book="books/Book.md", headers=None):
+        body = json.dumps({"book": book, "audio": "books/Book.mp3"}).encode("utf-8")
+        return self.request(
+            "/api/alignment/build", body=body, token=token, headers=headers
+        )
+
+    def wait_for_build(self):
+        self.server.jobs.wait("books/Book.md", "books/Book.mp3", timeout=10)
+        state = self.server.jobs.state("books/Book.md", "books/Book.mp3")
+        self.assertNotEqual(state["status"], "building")
+        return state
 
     def build_sidecar(self, *, record=True, min_coverage=0.5):
         markdown = self.book_path.read_text(encoding="utf-8")
@@ -313,9 +373,145 @@ class ReadingReaderServerTests(unittest.TestCase):
         self.assertIsNone(result["coverage"])
 
     def test_status_is_current_without_whisper_cli(self):
+        self.restart_server(whisper_cli=None, model_path=None)
         self.build_sidecar()
 
         self.assertEqual(self.alignment_status()["status"], "current")
+
+    @unittest.skipIf(os.name == "nt", "POSIX shell fixture")
+    def test_align_action_builds_sidecar_and_status_turns_current(self):
+        self.use_transcribed_book()
+        self.restart_with_aligner()
+
+        with self.fake_env():
+            status, body, _ = self.request_build(token=self.token)
+            self.wait_for_build()
+
+        self.assertEqual(status, 202)
+        self.assertEqual(json.loads(body), {"status": "building"})
+        result = self.alignment_status()
+        self.assertEqual(result["status"], "current")
+        self.assertGreaterEqual(result["coverage"], 0.5)
+
+    @unittest.skipIf(os.name == "nt", "POSIX shell fixture")
+    def test_failed_realign_keeps_current_sidecar(self):
+        self.use_transcribed_book()
+        self.restart_with_aligner()
+        with self.fake_env():
+            self.request_build(token=self.token)
+            self.wait_for_build()
+
+        with self.fake_env("fail"):
+            status, _, _ = self.request_build(token=self.token)
+            state = self.wait_for_build()
+
+        self.assertEqual(status, 202)
+        self.assertEqual(state["status"], "failed")
+        self.assertEqual(self.alignment_status()["status"], "current")
+
+    @unittest.skipIf(os.name == "nt", "POSIX shell fixture")
+    def test_mismatched_transcript_status_failed_with_coverage_reason(self):
+        # The fixture book is about a river; the fake transcribes a fox.
+        self.restart_with_aligner()
+
+        with self.fake_env():
+            self.request_build(token=self.token)
+            self.wait_for_build()
+
+        result = self.alignment_status()
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("minimum is 50.0%", result["reason"])
+        self.assertIsNone(result["coverage"])
+        self.assertEqual(list(self.alignment_root.glob("*.json")), [])
+
+    @unittest.skipIf(os.name == "nt", "POSIX shell fixture")
+    def test_status_while_building_does_not_fingerprint_sources(self):
+        self.use_transcribed_book()
+        self.restart_with_aligner(timeout_seconds=1)
+        refuse = AssertionError("status must not fingerprint while building")
+
+        with self.fake_env("hang"):
+            self.request_build(token=self.token)
+            with patch.object(
+                server_module, "_file_fingerprint", side_effect=refuse
+            ), patch.object(
+                server_module, "_book_text_fingerprint", side_effect=refuse
+            ):
+                result = self.alignment_status()
+            self.wait_for_build()
+
+        self.assertEqual(result["status"], "building")
+        self.assertIsInstance(result["elapsed_seconds"], float)
+        self.assertGreaterEqual(result["elapsed_seconds"], 0.0)
+
+    @unittest.skipIf(os.name == "nt", "POSIX shell fixture")
+    def test_differently_spelled_paths_share_one_build(self):
+        self.use_transcribed_book()
+        self.restart_with_aligner(timeout_seconds=1)
+
+        with self.fake_env("hang"):
+            first, _, _ = self.request_build(token=self.token)
+            second, body, _ = self.request_build(
+                token=self.token, book="./books/Book.md"
+            )
+            self.wait_for_build()
+
+        self.assertEqual((first, second), (202, 202))
+        self.assertEqual(json.loads(body), {"status": "building"})
+        self.assertEqual(self.counter.read_text(encoding="utf-8"), "run\n")
+
+    def test_align_without_whisper_cli_or_model_is_refused(self):
+        status, body, _ = self.request_build(token=self.token)
+        self.assertEqual(status, 409)
+        self.assertEqual(json.loads(body), {"error": "whisper-cli is not available"})
+
+        whisper_cli = self.vault.parent / "whisper-cli"
+        whisper_cli.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        model = self.vault.parent / "ggml-base.en.bin"
+        self.restart_server(whisper_cli=whisper_cli, model_path=model)
+        missing, missing_body, _ = self.request_build(token=self.token)
+        model.write_bytes(b"truncated download")
+        short, short_body, _ = self.request_build(token=self.token)
+
+        expected = {"error": f"model file is missing or the wrong size: {model}"}
+        self.assertEqual((missing, json.loads(missing_body)), (409, expected))
+        self.assertEqual((short, json.loads(short_body)), (409, expected))
+        self.assertEqual(
+            self.server.jobs.state("books/Book.md", "books/Book.mp3"),
+            {"status": "idle"},
+        )
+
+    @unittest.skipIf(os.name == "nt", "POSIX shell fixture")
+    def test_build_requires_token_and_local_host(self):
+        self.use_transcribed_book()
+        self.restart_with_aligner()
+        port = self.server.server_address[1]
+
+        with self.fake_env():
+            no_token, _, _ = self.request_build(token=None)
+            wrong_token, _, _ = self.request_build(token="not-the-token")
+            foreign, _, _ = self.request_build(
+                token=self.token, headers={"Host": f"attacker.example:{port}"}
+            )
+
+        self.assertEqual((no_token, wrong_token, foreign), (403, 403, 403))
+        self.assertEqual(
+            self.server.jobs.state("books/Book.md", "books/Book.mp3"),
+            {"status": "idle"},
+        )
+        self.assertFalse(self.counter.exists())
+
+    def test_startup_removes_stray_sidecar_temp_files(self):
+        stray = self.alignment_root / ".x.json.abc.tmp"
+        stray.write_text("{partial", encoding="utf-8")
+        unrelated = self.alignment_root / "notes.txt"
+        unrelated.write_text("kept", encoding="utf-8")
+
+        self.restart_server()
+
+        self.assertFalse(stray.exists())
+        self.assertTrue(unrelated.exists())
+        self.assertEqual(self.alignment_status()["status"], "missing")
 
     def test_saves_annotation_idempotently_and_rejects_conflicting_retry(self):
         payload = self.annotation_payload()

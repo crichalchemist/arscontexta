@@ -26,7 +26,9 @@ from .alignment import (
     load_sidecar,
     sidecar_filename,
 )
+from .build_jobs import BuildJobs
 from .contracts import AnnotationRecord
+from .dependencies import MODEL_SPEC
 from .sidecar_index import recorded_sidecar
 
 
@@ -54,12 +56,18 @@ class _ReaderConfig:
         annotation_root: Path,
         static_root: Path,
         session_token: str,
+        whisper_cli: Optional[Path],
+        model_path: Optional[Path],
+        jobs: BuildJobs,
     ) -> None:
         self.vault_root = vault_root
         self.alignment_root = alignment_root
         self.annotation_root = annotation_root
         self.static_root = static_root
         self.session_token = session_token
+        self.whisper_cli = whisper_cli
+        self.model_path = model_path
+        self.jobs = jobs
         self.write_lock = threading.Lock()
 
 
@@ -359,11 +367,20 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
 
         self._send_json(200, {"path": relative_path, "text": text})
 
-    def _alignment_state(self, query: str) -> Optional[Tuple[dict, Optional[Path]]]:
-        """Discover the pair's alignment status; None after sending an error."""
+    def _query_sources(self, query: str) -> Optional[Tuple[Path, Path]]:
         try:
             book_relative = _required_query_value(query, "book")
             audio_relative = _required_query_value(query, "audio")
+        except ValueError as error:
+            self._send_error_json(400, str(error))
+            return None
+        return self._alignment_sources(book_relative, audio_relative)
+
+    def _alignment_sources(
+        self, book_relative: str, audio_relative: str
+    ) -> Optional[Tuple[Path, Path]]:
+        """Resolve a book and audio pair inside the vault; None after sending an error."""
+        try:
             book_path = _contained_file(self._config.vault_root, book_relative)
             audio_path = _contained_file(self._config.vault_root, audio_relative)
             if book_path.suffix.lower() != ".md":
@@ -379,7 +396,20 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
         except FileNotFoundError:
             self._send_error_json(404, "alignment source not found")
             return None
+        return book_path, audio_path
 
+    def _pair_key(self, book_path: Path, audio_path: Path) -> Tuple[str, str]:
+        # One spelling per pair, so build jobs and the sidecar index agree on it.
+        root = self._config.vault_root
+        return (
+            book_path.relative_to(root).as_posix(),
+            audio_path.relative_to(root).as_posix(),
+        )
+
+    def _alignment_state(
+        self, book_path: Path, audio_path: Path
+    ) -> Optional[Tuple[dict, Optional[Path]]]:
+        """Discover the pair's alignment status; None after sending an error."""
         try:
             markdown = book_path.read_text(encoding="utf-8")
             current_text = _book_text_fingerprint(book_path)
@@ -419,7 +449,9 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
                         current_path,
                     )
 
-        recorded = recorded_sidecar(alignment_root, book_relative, audio_relative)
+        recorded = recorded_sidecar(
+            alignment_root, *self._pair_key(book_path, audio_path)
+        )
         if defect is None and recorded and recorded != current_name:
             recorded_path = alignment_root / recorded
             try:
@@ -443,12 +475,36 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
         )
 
     def _serve_alignment_status(self, query: str) -> None:
-        state = self._alignment_state(query)
-        if state is not None:
-            self._send_json(200, state[0])
+        sources = self._query_sources(query)
+        if sources is None:
+            return
+        # Checked before discovery so polling a running build hashes nothing.
+        job = self._config.jobs.state(*self._pair_key(*sources))
+        if job["status"] == "building":
+            self._send_json(
+                200,
+                {
+                    "status": "building",
+                    "reason": "alignment is being built",
+                    "coverage": None,
+                    "elapsed_seconds": job["elapsed_seconds"],
+                },
+            )
+            return
+        state = self._alignment_state(*sources)
+        if state is None:
+            return
+        status = state[0]
+        # A failed re-align never hides a current sidecar.
+        if job["status"] == "failed" and status["status"] != "current":
+            status = {"status": "failed", "reason": job["reason"], "coverage": None}
+        self._send_json(200, status)
 
     def _serve_alignment(self, query: str) -> None:
-        state = self._alignment_state(query)
+        sources = self._query_sources(query)
+        if sources is None:
+            return
+        state = self._alignment_state(*sources)
         if state is None:
             return
         status, sidecar_path = state
@@ -466,7 +522,8 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if self._reject_foreign_host():
             return
-        if urlsplit(self.path).path != "/api/annotations":
+        route = urlsplit(self.path).path
+        if route not in ("/api/annotations", "/api/alignment/build"):
             self._send_error_json(404, "not found")
             return
         provided_token = self.headers.get("X-Reader-Session", "")
@@ -490,12 +547,15 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
             self._send_error_json(400, "request body must not be empty")
             return
         if body_length > _MAX_ANNOTATION_BYTES:
-            self._send_error_json(413, "annotation is too large")
+            self._send_error_json(413, "request body is too large")
             return
 
         raw_body = self.rfile.read(body_length)
         if len(raw_body) != body_length:
             self._send_error_json(400, "request body ended before Content-Length")
+            return
+        if route == "/api/alignment/build":
+            self._start_alignment_build(raw_body)
             return
         try:
             payload = json.loads(raw_body)
@@ -523,6 +583,46 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
             201 if created else 200,
             {"annotation_id": record.annotation_id, "created": created},
         )
+
+    def _start_alignment_build(self, raw_body: bytes) -> None:
+        try:
+            payload = json.loads(raw_body)
+            if (
+                not isinstance(payload, dict)
+                or not isinstance(payload.get("book"), str)
+                or not isinstance(payload.get("audio"), str)
+            ):
+                raise ValueError("expected a JSON object with string book and audio")
+        except (UnicodeDecodeError, ValueError) as error:
+            self._send_error_json(400, f"invalid build request: {error}")
+            return
+        sources = self._alignment_sources(payload["book"], payload["audio"])
+        if sources is None:
+            return
+
+        config = self._config
+        if config.whisper_cli is None:
+            self._send_error_json(409, "whisper-cli is not available")
+            return
+        model = config.model_path
+        try:
+            model_ready = (
+                model is not None
+                and model.is_file()
+                and model.stat().st_size == MODEL_SPEC.expected_size_bytes
+            )
+        except OSError:
+            model_ready = False
+        if not model_ready:
+            shown = "(not configured)" if model is None else str(model)
+            self._send_error_json(
+                409, f"model file is missing or the wrong size: {shown}"
+            )
+            return
+
+        # Started or already running, the pair is building either way.
+        config.jobs.start(*self._pair_key(*sources))
+        self._send_json(202, {"status": "building"})
 
     def _save_annotation(self, record: AnnotationRecord) -> bool:
         target = self._config.annotation_root / f"{record.annotation_id}.md"
@@ -589,8 +689,16 @@ def create_server(
     static_directory: Union[str, Path],
     port: int = 0,
     annotation_directory: Optional[Union[str, Path]] = None,
+    *,
+    whisper_cli: Optional[Path] = None,
+    model_path: Optional[Path] = None,
+    build_timeout_seconds: float = 3600.0,
 ) -> Tuple[ThreadingHTTPServer, str]:
-    """Create a loopback-only reader server and return it with its write token."""
+    """Create a loopback-only reader server and return it with its write token.
+
+    The server's ``jobs`` attribute holds its alignment builds. The default build
+    timeout is provisional and unmeasured for long audiobooks.
+    """
     root = Path(vault_root).resolve(strict=True)
     if not root.is_dir():
         raise ValueError("vault_root must be a directory")
@@ -603,6 +711,12 @@ def create_server(
         annotation_root = _config_directory(
             root, annotation_directory, "annotation directory"
         )
+    # A build interrupted by the last exit leaves its save_sidecar temp file behind.
+    for stray in alignment_root.glob(".*.tmp"):
+        stray.unlink()
+    jobs = BuildJobs(
+        root, alignment_root, whisper_cli, model_path, build_timeout_seconds
+    )
     token = secrets.token_urlsafe(32)
     config = _ReaderConfig(
         root,
@@ -610,9 +724,13 @@ def create_server(
         annotation_root,
         static_root,
         token,
+        whisper_cli,
+        model_path,
+        jobs,
     )
     handler = functools.partial(_ReaderRequestHandler, config=config)
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server.jobs = jobs
     return server, token
 
 
@@ -624,7 +742,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--static-directory", required=True)
     parser.add_argument("--annotation-directory", required=True)
     parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--whisper-cli", type=Path)
+    parser.add_argument(
+        "--model-file", type=Path, help="absolute, or relative to --vault-root"
+    )
+    parser.add_argument("--build-timeout-seconds", type=float, default=3600.0)
     arguments = parser.parse_args(argv)
+    model_path = arguments.model_file
+    if model_path is not None and not model_path.is_absolute():
+        model_path = arguments.vault_root / model_path
     try:
         server, _ = create_server(
             arguments.vault_root,
@@ -632,6 +758,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             arguments.static_directory,
             port=arguments.port,
             annotation_directory=arguments.annotation_directory,
+            whisper_cli=arguments.whisper_cli,
+            model_path=model_path,
+            build_timeout_seconds=arguments.build_timeout_seconds,
         )
     except (OSError, PermissionError, ValueError) as error:
         sys.stderr.write(f"error: {error}\n")
