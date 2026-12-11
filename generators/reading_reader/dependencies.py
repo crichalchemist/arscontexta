@@ -27,6 +27,7 @@ class DependencySpec:
 @dataclass(frozen=True)
 class ModelSpec:
     name: str
+    filename: str
     provider: str
     url: str
     license: str
@@ -47,10 +48,13 @@ class PreflightReport:
     dependencies: Tuple[DependencyStatus, ...]
     model: ModelSpec
     manual_mode_available: bool = True
+    model_path: Optional[str] = None
 
     @property
     def automatic_alignment_available(self) -> bool:
-        return all(item.state == "compatible" for item in self.dependencies)
+        return self.model_path is not None and all(
+            item.state == "compatible" for item in self.dependencies
+        )
 
 
 DEPENDENCY_SPECS = (
@@ -65,6 +69,7 @@ DEPENDENCY_SPECS = (
 
 MODEL_SPEC = ModelSpec(
     name="base.en",
+    filename="ggml-base.en.bin",
     provider="ggerganov/whisper.cpp",
     url="https://huggingface.co/ggerganov/whisper.cpp",
     license="MIT",
@@ -244,11 +249,23 @@ def execute_approved_setup(
             dependencies=report_statuses,
             model=report.model,
             manual_mode_available=report.manual_mode_available,
+            model_path=report.model_path,
         )
 
     if approve_model_download:
         if not model_cache.is_absolute():
             raise ValueError("model_cache must be an absolute isolated path")
         downloader(MODEL_SPEC, model_cache)
+        model_file = model_cache / MODEL_SPEC.filename
+        if not model_file.is_file():
+            raise RuntimeError(
+                f"model download did not produce the expected file: {model_file}"
+            )
+        report = PreflightReport(
+            dependencies=report.dependencies,
+            model=report.model,
+            manual_mode_available=report.manual_mode_available,
+            model_path=str(model_file),
+        )
 
     return report

@@ -12,6 +12,7 @@ optional_alignment:
   installation_requires_explicit_approval: true
   model:
     name: base.en
+    filename: ggml-base.en.bin
     provider: ggerganov/whisper.cpp
     url: https://huggingface.co/ggerganov/whisper.cpp
     license: MIT
