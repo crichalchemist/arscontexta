@@ -98,7 +98,7 @@ These fill gaps the decisions leave. They are defaults for the plan to adopt or 
 - The sidecar is written atomically (temp file, then rename), and the previous sidecar stays in use until the new one is complete.
 - The builder gets a timeout. If the server exits mid-build, no partial sidecar remains and the next launch reports no build in progress.
 - The model is downloaded from `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin`, the URL whisper.cpp's `models/download-ggml-model.sh` builds at commit `1cffd26`, into `ops/reading-reader/models/ggml-base.en.bin`. A present file is necessary but not sufficient: verifying size and checksum against values measured from that URL is required before the model counts as approved and present.
-- "Compatible `whisper-cli`" means version 1.9.6 or later (the source the spike built) and a successful capability probe on a short bundled WAV, not the version string alone. Whether packaged builds meet that floor is unverified.
+- "Compatible `whisper-cli`" is currently judged by version alone: 1.9.6 or later (the source the spike built). A capability probe on a short bundled WAV is planned but not implemented; see Known limitations. Whether packaged builds meet that floor is unverified.
 
 ### Files this revision makes obsolete
 
