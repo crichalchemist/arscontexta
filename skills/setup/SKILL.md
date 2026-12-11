@@ -1528,6 +1528,25 @@ upstream source. Whether a packaged build meets the manifest's minimum version i
 rerun the preflight afterward and report what it finds. Compatible means an executable at or above
 the manifest's minimum version; compatibility is judged by version alone.
 
+On macOS 13, Homebrew builds whisper.cpp from source and that build can fail. On Intel Macs,
+Metal-enabled builds, Homebrew's included, have crashed in ggml-metal, so recommend a whisper.cpp
+build with the Vulkan backend and Metal off. The reader passes no `-ng`; the build chooses the
+backend. Show these commands for the user to run; setup never runs them:
+
+```text
+sudo port install vulkan-loader vulkan-headers MoltenVK shaderc
+git clone https://github.com/ggml-org/whisper.cpp
+cmake -S whisper.cpp -B whisper.cpp/build -DCMAKE_BUILD_TYPE=Release -DGGML_VULKAN=ON -DGGML_METAL=OFF -DCMAKE_INSTALL_RPATH=@loader_path/../lib
+cmake --build whisper.cpp/build -j
+cmake --install whisper.cpp/build --prefix ~/.local/opt/whisper.cpp-vulkan
+ln -s ~/.local/opt/whisper.cpp-vulkan/bin/whisper-cli ~/.local/bin/whisper-cli
+```
+
+These commands were verified at whisper.cpp commit 1cffd26 on one Intel Mac. The MacPorts line names
+the packages that build used; it was not itself re-run, because the packages were already installed.
+Metal must stay off because ggml loads Metal before Vulkan when both are built. After the user
+installs, rerun the preflight as above.
+
 Ask for explicit approval before installing PyYAML into `.venv`, which `reader.session` needs for
 review and queueing. Install only within `.venv`. Review-and-queue also runs the vault's
 `queue-edit.sh` with `python3` from `PATH`. When the check above shows that interpreter cannot

@@ -276,7 +276,9 @@ Review the generated output in a temporary fixture vault. Report selected engine
 
 **Task 9 result note (alignment wiring, measured 2026-12-11):**
 
-Suite counts, each run once on 2026-12-11: 93 reader Python tests, 28 Node tests, and `reference/test/audio-reading.test.sh` at 31 assertions (`passed=31 failed=0`). `generators/features/*.md` holds 18 blocks.
+Suite counts, each run once on 2026-12-11: 96 reader Python tests, 28 Node tests, and `reference/test/audio-reading.test.sh` at 36 assertions (`passed=36 failed=0`). `generators/features/*.md` holds 18 blocks.
+
+GPU end-to-end (2026-12-11, owner decision 10): on the Intel Mac with an AMD Radeon Pro 580, a whisper.cpp build at commit `1cffd26` (1.9.6-dev) with Vulkan on and Metal off ran through MoltenVK 1.4.2, transcribed a test clip exactly in about 0.95 s, and through the reader's Align endpoint gave status current, coverage 1.0 and 7 anchors. The Metal-enabled builds (hyperframes 1.9.5-dev and Homebrew) crash in ggml-metal.
 
 Measured about the model and `whisper-cli`:
 - The owner approved the `base.en` model download. It was downloaded once with the branch's own `download_model` into a cache outside the repo. Size 147964211 bytes and the SHA-256 both verified, so the real download path ran once.

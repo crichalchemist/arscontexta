@@ -116,7 +116,7 @@ for s in bash zsh; do
   $s reference/test/vocabulary-schema.test.sh   | tail -1   # expect: 12/12
   $s reference/test/queue-edit.test.sh          | tail -1   # expect: passed=97 failed=0
   $s reference/test/moc-sync.test.sh            | tail -1   # expect: 88 passed, 0 failed
-  $s reference/test/audio-reading.test.sh       | tail -1   # expect: passed=33 failed=0
+  $s reference/test/audio-reading.test.sh       | tail -1   # expect: passed=36 failed=0
 done
 
 ./reference/validate-kernel.sh <your-vault>            # expect: every primitive PASSes

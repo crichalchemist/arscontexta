@@ -149,6 +149,18 @@ assert_not_contains \
   'setup no longer creates a Windows environment'
 assert_contains \
   skills/setup/SKILL.md \
+  'GGML_VULKAN=ON' \
+  'setup shows the Vulkan build for Intel Macs'
+assert_contains \
+  skills/setup/SKILL.md \
+  'GGML_METAL=OFF' \
+  'setup shows the Vulkan build with Metal off, because Metal builds crash on Intel Macs'
+assert_contains \
+  generators/features/audio-reading.md \
+  'alignment needs a Vulkan build of `whisper-cli` with Metal off' \
+  'feature block says Intel Macs need a Vulkan whisper-cli with Metal off'
+assert_contains \
+  skills/setup/SKILL.md \
   'model download needs its own explicit approval' \
   'setup asks a separate explicit approval before downloading the model'
 assert_contains \
