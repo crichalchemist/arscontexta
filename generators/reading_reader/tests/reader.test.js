@@ -12,6 +12,7 @@ const {
   parseBook,
   parseManualTimeRange,
   pollAlignment,
+  watchBuild,
   prepareAlignment,
   selectManualPassage,
 } = require("../static/reader.js");
@@ -546,4 +547,44 @@ test("pollAlignment stops when cancelled so a page change leaves no orphan poll"
   );
   assert.equal(calls, 2);
   assert.equal(result.status, "cancelled");
+});
+
+test("watchBuild resumes a build already running at load and ends in current", async () => {
+  const sequence = [{ status: "building" }, { status: "current", coverage: 0.9 }];
+  const shown = [];
+  const applied = [];
+  let calls = 0;
+  await watchBuild({
+    fetchStatus: async () => sequence[calls++],
+    show: (s) => shown.push(s.status),
+    apply: async (s) => applied.push(s.status),
+    wait: async () => {},
+    cancelled: () => false,
+  });
+  assert.deepEqual(shown, ["building", "current"]);
+  assert.deepEqual(applied, ["current"]);
+});
+
+test("watchBuild surfaces a thrown apply error as failed instead of swallowing it", async () => {
+  const shown = [];
+  await watchBuild({
+    fetchStatus: async () => ({ status: "current" }),
+    show: (s) => shown.push(s),
+    apply: async () => { throw new Error("bad sidecar"); },
+    wait: async () => {},
+    cancelled: () => false,
+  });
+  assert.deepEqual(shown.at(-1), { status: "failed", reason: "bad sidecar" });
+});
+
+test("watchBuild applies nothing once cancelled by a later load", async () => {
+  const applied = [];
+  await watchBuild({
+    fetchStatus: async () => ({ status: "building" }),
+    show: () => {},
+    apply: async (s) => applied.push(s),
+    wait: async () => {},
+    cancelled: () => true,
+  });
+  assert.deepEqual(applied, []);
 });

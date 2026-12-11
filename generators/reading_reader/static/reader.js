@@ -609,6 +609,23 @@
     }
   }
 
+  async function watchBuild({ fetchStatus, show, apply, wait, cancelled, intervalMs = 2000, maxErrors = 3 }) {
+    try {
+      const final = await pollAlignment(
+        fetchStatus,
+        (status) => { if (!cancelled()) show(status); },
+        wait,
+        intervalMs,
+        maxErrors,
+        cancelled,
+      );
+      if (cancelled()) return;
+      await apply(final);
+    } catch (error) {
+      if (!cancelled()) show({ status: "failed", reason: error.message });
+    }
+  }
+
   function mount(document) {
     const form = document.getElementById("load-form");
     if (!form) return;
@@ -701,6 +718,18 @@
       alignmentStatus = "current";
       showAlignment(status);
     };
+
+    const followBuild = (run) => watchBuild({
+      fetchStatus: fetchAlignmentStatus,
+      show: showAlignment,
+      apply: async (status) => {
+        await applyAlignmentStatus(status);
+        preparedAlignment = prepareAlignment(book, sidecar);
+        acceptMappedTime();
+      },
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      cancelled: () => run !== alignRun,
+    });
 
     function renderFocus(result) {
       lastFocusResult = result;
@@ -949,9 +978,13 @@
         if (!book.sections.length) throw new Error("No Markdown sections were found.");
         sidecar = null;
         alignmentStatus = "unavailable";
+        const loadRun = alignRun;
+        let resume = false;
         elements.alignButton.disabled = true;
         try {
-          await applyAlignmentStatus(await fetchAlignmentStatus());
+          const initial = await fetchAlignmentStatus();
+          await applyAlignmentStatus(initial);
+          resume = initial.status === "building";
         } catch (error) {
           showAlignment({ status: "failed", reason: error.message });
         }
@@ -965,6 +998,7 @@
         renderSections();
         renderParagraphs();
         acceptMappedTime();
+        if (resume) followBuild(loadRun);
       } catch (error) {
         say(error.message, "error");
       }
@@ -979,18 +1013,7 @@
           headers: { "Content-Type": "application/json", "X-Reader-Session": token },
           body: JSON.stringify({ book: bookPath, audio: audioPath }),
         });
-        const final = await pollAlignment(
-          fetchAlignmentStatus,
-          (status) => { if (run === alignRun) showAlignment(status); },
-          (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-          2000,
-          3,
-          () => run !== alignRun,
-        );
-        if (run !== alignRun) return;
-        await applyAlignmentStatus(final);
-        preparedAlignment = prepareAlignment(book, sidecar);
-        acceptMappedTime();
+        await followBuild(run);
       } catch (error) {
         if (run !== alignRun) return;
         showAlignment({ status: "failed", reason: error.message });
@@ -1081,6 +1104,7 @@
     parseManualTimeRange,
     pollAlignment,
     prepareAlignment,
+    watchBuild,
     selectManualPassage,
     validSidecar,
   };
