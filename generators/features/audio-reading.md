@@ -65,6 +65,8 @@ book or audio.
 
 After capture, review and queue annotations through the existing session handoff. Invoke
 `reader.session` from the isolated environment with `--vault-root` set to the vault,
-`--annotation-directory "{vocabulary.inbox}"`, and `--queue-library ops/lib/queue-edit.sh`.
+`--annotation-directory "{vocabulary.inbox}"`, `--queue-library ops/lib/queue-edit.sh`, and
+`--session-id` set to the ID the reader shows under "Reading session". To find an earlier
+session, run the same command with `--list-sessions` in place of `--session-id`.
 Keep per-annotation task creation and claim-reservation behavior; queue only after the user has
 reviewed and explicitly confirmed.

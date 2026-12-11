@@ -128,6 +128,22 @@ class ReadingSessionTests(unittest.TestCase):
             [item.annotation_id for item in session], ["thought-a", "thought-b"]
         )
 
+    def test_review_command_lists_sessions_so_the_id_need_not_be_dug_out(self):
+        (self.annotations / "article.md").write_text("A clip.\n", encoding="utf-8")
+        output = StringIO()
+
+        result = main(
+            ["--vault-root", str(self.vault), "--list-sessions"],
+            input_stream=StringIO(""),
+            output_stream=output,
+        )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(
+            output.getvalue().splitlines(),
+            ["session-1\t2 annotations", "session-2\t1 annotation"],
+        )
+
     def test_malformed_reading_annotation_still_fails_loudly(self):
         (self.annotations / "broken.md").write_text(
             "---\nannotation_id: broken\nsession_id: session-1\n---\n\nA thought.\n",

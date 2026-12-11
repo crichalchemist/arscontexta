@@ -208,12 +208,34 @@ def load_session(
     """Load each Markdown annotation sharing session_id without combining records."""
     if not isinstance(session_id, str) or not session_id.strip():
         raise ValueError("session_id must be non-empty text")
+    return tuple(
+        annotation
+        for annotation in _load_annotations(vault_root, annotation_directory)
+        if annotation.session_id == session_id
+    )
+
+
+def list_sessions(
+    vault_root: Path,
+    *,
+    annotation_directory: str = _DEFAULT_ANNOTATION_DIRECTORY,
+) -> Tuple[Tuple[str, int], ...]:
+    """Return each session ID with its annotation count, sorted by ID."""
+    counts: dict[str, int] = {}
+    for annotation in _load_annotations(vault_root, annotation_directory):
+        counts[annotation.session_id] = counts.get(annotation.session_id, 0) + 1
+    return tuple(sorted(counts.items()))
+
+
+def _load_annotations(
+    vault_root: Path, annotation_directory: str
+) -> Tuple[ReadingAnnotation, ...]:
     root = Path(vault_root).resolve(strict=True)
     annotations = _annotation_root(root, annotation_directory)
     if not annotations.exists():
         return ()
 
-    matching = []
+    loaded = []
     for path in sorted(annotations.glob("*.md")):
         if path.is_symlink():
             raise PermissionError(f"{path}: annotation file must not be a symlink")
@@ -221,10 +243,8 @@ def load_session(
             # The annotation directory is the vault's shared inbox: ordinary
             # captures live beside reading annotations and are not ours to parse.
             continue
-        annotation = _read_annotation(path, root)
-        if annotation.session_id == session_id:
-            matching.append(annotation)
-    return tuple(matching)
+        loaded.append(_read_annotation(path, root))
+    return tuple(loaded)
 
 
 def _write_annotation(path: Path, content: str) -> None:
@@ -661,7 +681,13 @@ def main(
         description="Review and queue reading annotations."
     )
     parser.add_argument("--vault-root", required=True, type=Path)
-    parser.add_argument("--session-id", required=True)
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--session-id")
+    target.add_argument(
+        "--list-sessions",
+        action="store_true",
+        help="print each session ID with its annotation count, then exit",
+    )
     parser.add_argument("--queue-library", type=Path)
     parser.add_argument(
         "--annotation-directory", default=_DEFAULT_ANNOTATION_DIRECTORY
@@ -672,6 +698,14 @@ def main(
     )
     writer = sys.stdout if output_stream is None else output_stream
     try:
+        if arguments.list_sessions:
+            for session_id, count in list_sessions(
+                arguments.vault_root,
+                annotation_directory=arguments.annotation_directory,
+            ):
+                noun = "annotation" if count == 1 else "annotations"
+                writer.write(f"{session_id}\t{count} {noun}\n")
+            return 0
         run_review_cli(
             arguments.vault_root,
             arguments.session_id,

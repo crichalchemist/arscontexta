@@ -587,6 +587,7 @@
       confirmRange: document.getElementById("confirm-range"),
       thought: document.getElementById("thought"),
       saveThought: document.getElementById("save-thought"),
+      sessionLabel: document.getElementById("session-label"),
       currentPassage: document.getElementById("current-passage"),
       mode: document.getElementById("mode"),
     };
@@ -987,6 +988,9 @@
     });
 
     sessionId = globalThis.crypto.randomUUID();
+    // Review-and-queue groups thoughts by this ID; show it so the user need not
+    // open an annotation's frontmatter to find it.
+    elements.sessionLabel.textContent = `Reading session: ${sessionId}`;
     say("Enter vault-relative book and audio paths to begin.");
   }
 
