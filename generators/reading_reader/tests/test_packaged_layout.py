@@ -1,7 +1,9 @@
+import os
 import shutil
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -37,6 +39,32 @@ class PackagedReaderTests(unittest.TestCase):
         self.assertTrue(result.manual_mode_available)
         self.assertEqual(calls, [])
         run.assert_not_called()
+
+    def test_capture_server_loads_without_optional_pyyaml(self):
+        # Setup promises manual capture when the user declines PyYAML; only the
+        # review-and-queue command may need it.
+        repository_root = Path(__file__).resolve().parents[3]
+        program = (
+            "import sys\n"
+            "class BlockYaml:\n"
+            "    def find_spec(self, name, path=None, target=None):\n"
+            "        if name == 'yaml' or name.startswith('yaml.'):\n"
+            "            raise ModuleNotFoundError(\"No module named 'yaml'\", name='yaml')\n"
+            "        return None\n"
+            "sys.meta_path.insert(0, BlockYaml())\n"
+            f"sys.path.insert(0, {str(repository_root)!r})\n"
+            "import generators.reading_reader.alignment\n"
+            "import generators.reading_reader.contracts\n"
+            "import generators.reading_reader.dependencies\n"
+            "import generators.reading_reader.server\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", program],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_copied_reader_imports_without_generator_repository(self):
         source = Path(__file__).resolve().parents[1]
@@ -80,6 +108,11 @@ class PackagedReaderTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
 
+            if os.name == "nt":
+                self.skipTest(
+                    "imports verified; launch.sh is POSIX-only, launch.cmd is "
+                    "covered by test_windows_launcher_fails_loudly_without_isolated_python"
+                )
             isolated_python = operational_root / ".venv" / "bin" / "python"
             isolated_python.parent.mkdir(parents=True)
             isolated_python.write_text(
@@ -99,6 +132,25 @@ class PackagedReaderTests(unittest.TestCase):
             self.assertIn("-m reader.server", launch_result.stdout)
         finally:
             shutil.rmtree(generated_root)
+
+    @unittest.skipUnless(os.name == "nt", "launch.cmd runs only under Windows cmd")
+    def test_windows_launcher_fails_loudly_without_isolated_python(self):
+        source = Path(__file__).resolve().parents[1] / "launch.cmd"
+        with tempfile.TemporaryDirectory() as directory:
+            operational_root = Path(directory) / "ops" / "reading-reader"
+            operational_root.mkdir(parents=True)
+            launcher = operational_root / "launch.cmd"
+            shutil.copy2(source, launcher)
+
+            result = subprocess.run(
+                ["cmd", "/c", str(launcher)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("isolated reader Python is missing", result.stderr)
 
 
 if __name__ == "__main__":
