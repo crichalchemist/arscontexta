@@ -81,17 +81,20 @@ class BuildJobs:
             running[0].join(timeout)
 
     def _run(self, book: str, audio: str) -> None:
-        reason: Optional[str] = None
+        # Stays set if anything escapes the handlers below, so the pair ends failed.
+        reason: Optional[str] = "alignment build stopped unexpectedly"
         try:
             self._build(book, audio)
+            reason = None
         except subprocess.TimeoutExpired:
             reason = f"whisper-cli timed out after {self._timeout_seconds:.0f}s"
         except Exception as error:
             reason = str(error) or type(error).__name__
-        with self._lock:
-            del self._running[(book, audio)]
-            if reason is not None:
-                self._failures[(book, audio)] = reason
+        finally:
+            with self._lock:
+                del self._running[(book, audio)]
+                if reason is not None:
+                    self._failures[(book, audio)] = reason
 
     def _build(self, book: str, audio: str) -> None:
         book_path = self._vault_root / book

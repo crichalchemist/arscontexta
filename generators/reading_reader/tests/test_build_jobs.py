@@ -73,6 +73,10 @@ EOF
 """
 
 
+class _EscapingError(BaseException):
+    """Not an Exception, so it escapes the job's ordinary error mapping."""
+
+
 @unittest.skipIf(os.name == "nt", "POSIX shell fixture")
 class BuildJobsTests(unittest.TestCase):
     def setUp(self):
@@ -204,6 +208,25 @@ class BuildJobsTests(unittest.TestCase):
             {"status": "failed", "reason": "sources changed during alignment"},
         )
         self.assertEqual(list(self.alignment_root.iterdir()), [])
+
+    def test_job_never_stays_building_after_an_escaping_error(self):
+        jobs = self.jobs()
+        with self.fake_env(), patch(
+            "generators.reading_reader.build_jobs.build_alignment",
+            side_effect=_EscapingError("escaped"),
+        ), patch("threading.excepthook") as excepthook:
+            jobs.start(BOOK, AUDIO)
+            jobs.wait(BOOK, AUDIO, timeout=10)
+
+        state = jobs.state(BOOK, AUDIO)
+        self.assertEqual(state["status"], "failed")
+        self.assertTrue(state["reason"])
+        # The escaping error still reaches the thread's excepthook; it is not swallowed.
+        self.assertIs(excepthook.call_args[0][0].exc_type, _EscapingError)
+        with self.fake_env():
+            self.assertEqual(jobs.start(BOOK, AUDIO), "started")
+            jobs.wait(BOOK, AUDIO, timeout=10)
+        self.assertEqual(jobs.state(BOOK, AUDIO), {"status": "idle"})
 
     def test_unknown_pair_is_idle(self):
         self.assertEqual(self.jobs().state(BOOK, AUDIO), {"status": "idle"})
