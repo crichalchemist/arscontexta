@@ -20,11 +20,17 @@ import threading
 from typing import Dict, Optional, Sequence, Tuple, Union
 from urllib.parse import parse_qs, urlsplit
 
+from .alignment import (
+    MIN_ALIGNMENT_COVERAGE,
+    alignment_coverage,
+    load_sidecar,
+    sidecar_filename,
+)
 from .contracts import AnnotationRecord
+from .sidecar_index import recorded_sidecar
 
 
 _MAX_ANNOTATION_BYTES = 1_048_576
-_FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
 _STATIC_FILES = {
     "/": "index.html",
     "/reader.js": "reader.js",
@@ -322,13 +328,7 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
                 self.headers.get("Range"),
             )
         elif request.path == "/api/alignment":
-            self._serve_vault_file(
-                request.query,
-                "path",
-                self._config.alignment_root,
-                ".json",
-                "application/json; charset=utf-8",
-            )
+            self._serve_alignment(request.query)
         elif request.path == "/api/alignment/status":
             self._serve_alignment_status(request.query)
         else:
@@ -359,75 +359,109 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
 
         self._send_json(200, {"path": relative_path, "text": text})
 
-    def _serve_alignment_status(self, query: str) -> None:
+    def _alignment_state(self, query: str) -> Optional[Tuple[dict, Optional[Path]]]:
+        """Discover the pair's alignment status; None after sending an error."""
         try:
             book_relative = _required_query_value(query, "book")
             audio_relative = _required_query_value(query, "audio")
-            alignment_relative = _required_query_value(query, "path")
             book_path = _contained_file(self._config.vault_root, book_relative)
             audio_path = _contained_file(self._config.vault_root, audio_relative)
-            sidecar_path = _contained_file(
-                self._config.alignment_root, alignment_relative
-            )
             if book_path.suffix.lower() != ".md":
                 raise ValueError("book must have a .md extension")
             if audio_path.suffix.lower() != ".mp3":
                 raise ValueError("audio must have a .mp3 extension")
-            if sidecar_path.suffix.lower() != ".json":
-                raise ValueError("alignment sidecar must have a .json extension")
         except ValueError as error:
             self._send_error_json(400, str(error))
-            return
+            return None
         except PermissionError as error:
             self._send_error_json(403, str(error))
-            return
+            return None
         except FileNotFoundError:
-            self._send_error_json(404, "alignment source or sidecar not found")
-            return
+            self._send_error_json(404, "alignment source not found")
+            return None
 
         try:
-            sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            self._send_json(
-                200,
-                {"status": "stale", "reason": "alignment sidecar cannot be verified"},
-            )
-            return
-
-        if not isinstance(sidecar, dict):
-            self._send_json(
-                200,
-                {"status": "stale", "reason": "alignment sidecar cannot be verified"},
-            )
-            return
-        text_fingerprint = sidecar.get("text_fingerprint")
-        audio_fingerprint = sidecar.get("audio_fingerprint")
-        if not (
-            isinstance(text_fingerprint, str)
-            and _FINGERPRINT_RE.fullmatch(text_fingerprint)
-            and isinstance(audio_fingerprint, str)
-            and _FINGERPRINT_RE.fullmatch(audio_fingerprint)
-        ):
-            self._send_json(
-                200,
-                {"status": "stale", "reason": "alignment fingerprints are missing"},
-            )
-            return
-
-        try:
+            markdown = book_path.read_text(encoding="utf-8")
             current_text = _book_text_fingerprint(book_path)
             current_audio = _file_fingerprint(audio_path)
         except (OSError, UnicodeDecodeError):
             self._send_error_json(500, "alignment sources could not be fingerprinted")
-            return
+            return None
 
-        if current_text != text_fingerprint:
-            result = {"status": "stale", "reason": "book text has changed"}
-        elif current_audio != audio_fingerprint:
-            result = {"status": "stale", "reason": "audio has changed"}
-        else:
-            result = {"status": "current", "reason": "source fingerprints match"}
-        self._send_json(200, result)
+        alignment_root = self._config.alignment_root
+        current_name = sidecar_filename(current_text, current_audio)
+        current_path = alignment_root / current_name
+        defect = None
+        if current_path.is_file():
+            try:
+                sidecar = load_sidecar(current_path)
+                coverage = alignment_coverage(markdown, sidecar)
+            except ValueError as error:
+                defect = "alignment sidecar is not valid: " + str(error)
+            else:
+                if (
+                    sidecar.text_fingerprint != current_text
+                    or sidecar.audio_fingerprint != current_audio
+                ):
+                    defect = "alignment sidecar records different fingerprints"
+                elif coverage < MIN_ALIGNMENT_COVERAGE:
+                    defect = "alignment coverage %.2f is below the %.2f floor" % (
+                        coverage,
+                        MIN_ALIGNMENT_COVERAGE,
+                    )
+                else:
+                    return (
+                        {
+                            "status": "current",
+                            "reason": "source fingerprints match",
+                            "coverage": coverage,
+                        },
+                        current_path,
+                    )
+
+        recorded = recorded_sidecar(alignment_root, book_relative, audio_relative)
+        if defect is None and recorded and recorded != current_name:
+            recorded_path = alignment_root / recorded
+            try:
+                old = load_sidecar(recorded_path)
+            except ValueError:
+                old = None
+            if old is not None:
+                reason = (
+                    "book text has changed"
+                    if old.text_fingerprint != current_text
+                    else "audio has changed"
+                )
+                return {"status": "stale", "reason": reason, "coverage": None}, None
+        return (
+            {
+                "status": "missing",
+                "reason": defect or "no alignment sidecar for these sources",
+                "coverage": None,
+            },
+            None,
+        )
+
+    def _serve_alignment_status(self, query: str) -> None:
+        state = self._alignment_state(query)
+        if state is not None:
+            self._send_json(200, state[0])
+
+    def _serve_alignment(self, query: str) -> None:
+        state = self._alignment_state(query)
+        if state is None:
+            return
+        status, sidecar_path = state
+        if sidecar_path is None:
+            self._send_error_json(404, "alignment is " + status["status"])
+            return
+        try:
+            body = sidecar_path.read_bytes()
+        except OSError:
+            self._send_error_json(500, "alignment sidecar is not readable")
+            return
+        self._send_headers(200, "application/json; charset=utf-8", len(body))
+        self.wfile.write(body)
 
     def do_POST(self) -> None:
         if self._reject_foreign_host():

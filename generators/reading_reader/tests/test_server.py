@@ -9,7 +9,14 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from generators.reading_reader.alignment import (
+    TranscriptWord,
+    build_alignment,
+    save_sidecar,
+    sidecar_filename,
+)
 from generators.reading_reader.server import create_server
+from generators.reading_reader.sidecar_index import record_sidecar
 
 
 class ReadingReaderServerTests(unittest.TestCase):
@@ -28,15 +35,16 @@ class ReadingReaderServerTests(unittest.TestCase):
             "<!doctype html><title>Reader fixture</title>", encoding="utf-8"
         )
         self.book_path = self.books / "Book.md"
-        self.book_bytes = b"# Chapter\n\nA quiet river bends east.\n"
+        self.book_bytes = (
+            b"# Chapter\n\nThe quiet river bends east past the old mill"
+            b" and the sleeping town.\n"
+        )
         self.book_path.write_bytes(self.book_bytes)
         self.audio_path = self.books / "Book.mp3"
         self.audio_bytes = b"synthetic mp3 fixture"
         self.audio_path.write_bytes(self.audio_bytes)
-        self.alignment_path = self.data / "alignments" / "book.json"
-        self.alignment_path.parent.mkdir()
-        self.alignment_bytes = b'{"schema_version": 1, "anchors": []}\n'
-        self.alignment_path.write_bytes(self.alignment_bytes)
+        self.alignment_root = self.data / "alignments"
+        self.alignment_root.mkdir()
 
         self.server, self.token = create_server(
             self.vault,
@@ -53,6 +61,40 @@ class ReadingReaderServerTests(unittest.TestCase):
         self.server.server_close()
         self.thread.join(timeout=5)
         self.temporary.cleanup()
+
+    def status_query(self):
+        return urlencode({"book": "books/Book.md", "audio": "books/Book.mp3"})
+
+    def build_sidecar(self, *, record=True, min_coverage=0.5):
+        markdown = self.book_path.read_text(encoding="utf-8")
+        words = [
+            TranscriptWord(word, index * 0.5, index * 0.5 + 0.4, 0.95)
+            for index, word in enumerate(markdown.replace("#", " ").split()[1:])
+        ]
+        result = build_alignment(
+            markdown,
+            self.audio_path,
+            words,
+            engine="whisper.cpp",
+            engine_version="test",
+            min_coverage=min_coverage,
+        )
+        sidecar = result.sidecar
+        filename = sidecar_filename(
+            sidecar.text_fingerprint, sidecar.audio_fingerprint
+        )
+        path = self.alignment_root / filename
+        save_sidecar(path, sidecar)
+        if record:
+            record_sidecar(
+                self.alignment_root, "books/Book.md", "books/Book.mp3", filename
+            )
+        return path
+
+    def alignment_status(self):
+        status, body, _ = self.request("/api/alignment/status?" + self.status_query())
+        self.assertEqual(status, 200)
+        return json.loads(body)
 
     def request(self, path, *, body=None, token=None, headers=None):
         headers = dict(headers or {})
@@ -123,8 +165,9 @@ class ReadingReaderServerTests(unittest.TestCase):
         audio_status, audio_body, audio_headers = self.request(
             "/api/audio?" + urlencode({"path": "books/Book.mp3"})
         )
+        sidecar_path = self.build_sidecar()
         alignment_status, alignment_body, _ = self.request(
-            "/api/alignment?" + urlencode({"path": "book.json"})
+            "/api/alignment?" + self.status_query()
         )
         reader_status, reader_body, _ = self.request("/")
 
@@ -135,7 +178,7 @@ class ReadingReaderServerTests(unittest.TestCase):
         self.assertEqual(audio_headers.get_content_type(), "audio/mpeg")
         self.assertEqual(audio_headers.get("Accept-Ranges"), "bytes")
         self.assertEqual(alignment_status, 200)
-        self.assertEqual(alignment_body, self.alignment_bytes)
+        self.assertEqual(alignment_body, sidecar_path.read_bytes())
         self.assertEqual(reader_status, 200)
         self.assertIn(b"Reader fixture", reader_body)
         self.assertEqual(self.book_path.read_bytes(), self.book_bytes)
@@ -203,70 +246,76 @@ class ReadingReaderServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["token"], self.token)
 
-    def test_reports_alignment_status_from_streamed_source_fingerprints(self):
-        self.alignment_path.write_text(
-            json.dumps(
-                {
-                    "text_fingerprint": hashlib.sha256(self.book_bytes).hexdigest(),
-                    "audio_fingerprint": hashlib.sha256(self.audio_bytes).hexdigest(),
-                }
-            ),
-            encoding="utf-8",
-        )
-        query = urlencode(
-            {
-                "book": "books/Book.md",
-                "audio": "books/Book.mp3",
-                "path": "book.json",
-            }
+    def test_status_finds_current_sidecar_without_a_path(self):
+        self.build_sidecar(record=False)
+
+        result = self.alignment_status()
+
+        self.assertEqual(result["status"], "current")
+        self.assertEqual(result["coverage"], 1.0)
+        self.assertFalse((self.alignment_root / "index.json").exists())
+
+    def test_status_is_missing_when_no_sidecar_exists(self):
+        result = self.alignment_status()
+
+        self.assertEqual(result["status"], "missing")
+        self.assertIsNone(result["coverage"])
+
+    def test_status_is_stale_after_book_changes(self):
+        self.build_sidecar()
+        self.book_path.write_text(
+            self.book_bytes.decode().replace("quiet", "loud"), encoding="utf-8"
         )
 
-        current_status, current_body, _ = self.request(
-            "/api/alignment/status?" + query
-        )
+        result = self.alignment_status()
+
+        self.assertEqual(result["status"], "stale")
+        self.assertEqual(result["reason"], "book text has changed")
+        self.assertIsNone(result["coverage"])
+
+    def test_status_is_stale_after_audio_changes(self):
+        self.build_sidecar()
         self.audio_path.write_bytes(b"changed synthetic audio")
-        stale_status, stale_body, _ = self.request("/api/alignment/status?" + query)
 
-        self.assertEqual(current_status, 200)
-        self.assertEqual(json.loads(current_body)["status"], "current")
-        self.assertEqual(stale_status, 200)
-        self.assertEqual(json.loads(stale_body)["status"], "stale")
-        self.assertIn("audio", json.loads(stale_body)["reason"].lower())
+        result = self.alignment_status()
 
-    def test_alignment_status_fails_closed_for_invalid_sidecar_and_normalizes_book_text(self):
-        crlf_bytes = b"# Chapter\r\n\r\nA quiet river bends east.\r\n"
-        self.book_path.write_bytes(crlf_bytes)
-        normalized_text = crlf_bytes.decode("utf-8").replace("\r\n", "\n")
-        query = urlencode(
-            {
-                "book": "books/Book.md",
-                "audio": "books/Book.mp3",
-                "path": "book.json",
-            }
-        )
-        self.alignment_path.write_text(
-            json.dumps(
-                {
-                    "text_fingerprint": hashlib.sha256(
-                        normalized_text.encode("utf-8")
-                    ).hexdigest(),
-                    "audio_fingerprint": hashlib.sha256(self.audio_bytes).hexdigest(),
-                }
-            ),
-            encoding="utf-8",
-        )
+        self.assertEqual(result["status"], "stale")
+        self.assertEqual(result["reason"], "audio has changed")
 
-        current_status, current_body, _ = self.request(
-            "/api/alignment/status?" + query
-        )
-        self.alignment_path.write_text('{"text_fingerprint":"unknown"}', encoding="utf-8")
-        invalid_status, invalid_body, _ = self.request(
-            "/api/alignment/status?" + query
-        )
+    def test_status_normalizes_book_line_endings(self):
+        crlf = self.book_bytes.replace(b"\n", b"\r\n")
+        self.book_path.write_bytes(crlf)
+        self.build_sidecar()
 
-        self.assertEqual(json.loads(current_body)["status"], "current")
-        self.assertEqual(invalid_status, 200)
-        self.assertEqual(json.loads(invalid_body)["status"], "stale")
+        self.assertEqual(self.alignment_status()["status"], "current")
+
+    def test_corrupt_sidecar_at_current_name_is_not_current(self):
+        path = self.build_sidecar()
+        path.write_text('{"text_fingerprint":"unknown"}', encoding="utf-8")
+
+        result = self.alignment_status()
+        served, _, _ = self.request("/api/alignment?" + self.status_query())
+
+        self.assertEqual(result["status"], "missing")
+        self.assertTrue(result["reason"])
+        self.assertEqual(served, 404)
+
+    def test_below_floor_sidecar_is_not_current(self):
+        path = self.build_sidecar(min_coverage=0.0)
+        sidecar_data = json.loads(path.read_text(encoding="utf-8"))
+        sidecar_data["anchors"] = sidecar_data["anchors"][:1]
+        path.write_text(json.dumps(sidecar_data), encoding="utf-8")
+
+        result = self.alignment_status()
+
+        self.assertEqual(result["status"], "missing")
+        self.assertIn("coverage", result["reason"])
+        self.assertIsNone(result["coverage"])
+
+    def test_status_is_current_without_whisper_cli(self):
+        self.build_sidecar()
+
+        self.assertEqual(self.alignment_status()["status"], "current")
 
     def test_saves_annotation_idempotently_and_rejects_conflicting_retry(self):
         payload = self.annotation_payload()
@@ -327,17 +376,12 @@ class ReadingReaderServerTests(unittest.TestCase):
             "/api/book?" + urlencode({"path": "books/escape.md"})
         )
         invalid_alignment_status, _, _ = self.request(
-            "/api/alignment?" + urlencode({"path": "../../books/Book.md"})
+            "/api/alignment?"
+            + urlencode({"book": "../../outside.md", "audio": "books/Book.mp3"})
         )
         status_traversal, _, _ = self.request(
             "/api/alignment/status?"
-            + urlencode(
-                {
-                    "book": "books/Book.md",
-                    "audio": "books/Book.mp3",
-                    "path": "../../books/Book.md",
-                }
-            )
+            + urlencode({"book": "books/Book.md", "audio": "../../outside.md"})
         )
         status_symlink, _, _ = self.request(
             "/api/alignment/status?"
@@ -345,7 +389,6 @@ class ReadingReaderServerTests(unittest.TestCase):
                 {
                     "book": "books/escape.md",
                     "audio": "books/Book.mp3",
-                    "path": "book.json",
                 }
             )
         )
