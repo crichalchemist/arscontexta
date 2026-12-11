@@ -14,6 +14,10 @@ from generators.reading_reader.dependencies import (
     execute_approved_setup,
 )
 
+# Absolute on every OS: a bare "/vault" is drive-relative on Windows, which the
+# setup code correctly rejects as not absolute.
+READER_ROOT = Path(os.path.abspath("/vault/.reading-reader"))
+
 
 class DependencyPreflightTests(unittest.TestCase):
     def test_automatic_alignment_requires_a_valid_model(self):
@@ -44,8 +48,8 @@ class DependencyPreflightTests(unittest.TestCase):
                 report,
                 approved_dependencies=(),
                 approve_model_download=True,
-                install_root=Path("/vault/.reading-reader/env"),
-                model_cache=Path("/vault/.reading-reader/models"),
+                install_root=READER_ROOT / "env",
+                model_cache=READER_ROOT / "models",
                 installer=Mock(),
                 downloader=Mock(),
             )
@@ -168,8 +172,8 @@ class DependencyPreflightTests(unittest.TestCase):
             report,
             approved_dependencies=(),
             approve_model_download=False,
-            install_root=Path("/vault/.reading-reader/env"),
-            model_cache=Path("/vault/.reading-reader/models"),
+            install_root=READER_ROOT / "env",
+            model_cache=READER_ROOT / "models",
             installer=installer,
             downloader=downloader,
         )
@@ -212,14 +216,14 @@ class DependencyPreflightTests(unittest.TestCase):
                 report,
                 approved_dependencies=("whisper-cli",),
                 approve_model_download=False,
-                install_root=Path("/vault/.reading-reader/env"),
-                model_cache=Path("/vault/.reading-reader/models"),
+                install_root=READER_ROOT / "env",
+                model_cache=READER_ROOT / "models",
                 installer=installer,
                 downloader=downloader,
             )
 
         installer.assert_called_once_with(
-            DEPENDENCY_SPECS[0], Path("/vault/.reading-reader/env")
+            DEPENDENCY_SPECS[0], READER_ROOT / "env"
         )
         downloader.assert_not_called()
         recheck.assert_called_once_with(
@@ -264,8 +268,8 @@ class DependencyPreflightTests(unittest.TestCase):
                     report,
                     approved_dependencies=("whisper-cli",),
                     approve_model_download=True,
-                    install_root=Path("/vault/.reading-reader/env"),
-                    model_cache=Path("/vault/.reading-reader/models"),
+                    install_root=READER_ROOT / "env",
+                    model_cache=READER_ROOT / "models",
                     installer=Mock(),
                     downloader=downloader,
                 )
@@ -298,7 +302,7 @@ class DependencyPreflightTests(unittest.TestCase):
                 report,
                 approved_dependencies=(),
                 approve_model_download=True,
-                install_root=Path("/vault/.reading-reader/env"),
+                install_root=READER_ROOT / "env",
                 model_cache=model_cache,
                 installer=installer,
                 downloader=downloader,
@@ -322,8 +326,8 @@ class DependencyPreflightTests(unittest.TestCase):
                 report,
                 approved_dependencies=("unknown-tool",),
                 approve_model_download=False,
-                install_root=Path("/vault/.reading-reader/env"),
-                model_cache=Path("/vault/.reading-reader/models"),
+                install_root=READER_ROOT / "env",
+                model_cache=READER_ROOT / "models",
                 installer=Mock(),
                 downloader=Mock(),
             )

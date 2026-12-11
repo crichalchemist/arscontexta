@@ -21,7 +21,9 @@ jobs:
       # separate platform claim.
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # ubuntu-24.04, not ubuntu-latest: from 26.04 on, setup-python has no
+        # 3.9 build ("version 3.9 ... was not found for Ubuntu 26.04").
+        os: [ubuntu-24.04, macos-latest, windows-latest]
         # 3.9 is manifest.yaml's declared minimum and the python3 that stock
         # macOS ships; 3.x is the newest release.
         python: ["3.9", "3.x"]
