@@ -114,6 +114,19 @@ def _split_frontmatter(content: str, path: Path) -> Tuple[str, str]:
     raise ValueError(f"{path}: unterminated YAML frontmatter")
 
 
+def _declares_annotation_id(path: Path) -> bool:
+    """True when the file's frontmatter has an annotation_id key, so it is ours."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return False
+    for line in lines[1:]:
+        if line.strip() in {"---", "..."}:
+            return False
+        if line.startswith("annotation_id:"):
+            return True
+    return False
+
+
 def _read_annotation(path: Path, vault_root: Path) -> ReadingAnnotation:
     content = path.read_text(encoding="utf-8")
     frontmatter, body = _split_frontmatter(content, path)
@@ -204,6 +217,10 @@ def load_session(
     for path in sorted(annotations.glob("*.md")):
         if path.is_symlink():
             raise PermissionError(f"{path}: annotation file must not be a symlink")
+        if not _declares_annotation_id(path):
+            # The annotation directory is the vault's shared inbox: ordinary
+            # captures live beside reading annotations and are not ours to parse.
+            continue
         annotation = _read_annotation(path, root)
         if annotation.session_id == session_id:
             matching.append(annotation)

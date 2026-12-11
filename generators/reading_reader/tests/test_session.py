@@ -112,6 +112,31 @@ class ReadingSessionTests(unittest.TestCase):
             [item.body for item in session], ["First thought.", "Second thought."]
         )
 
+    def test_ordinary_inbox_notes_do_not_block_session_review(self):
+        # Annotations land in the vault's shared inbox, beside ordinary captures.
+        (self.annotations / "article.md").write_text(
+            "A clipped article with no frontmatter.\n", encoding="utf-8"
+        )
+        (self.annotations / "idea.md").write_text(
+            "---\ndescription: an unrelated capture\n---\n\nAn idea.\n",
+            encoding="utf-8",
+        )
+
+        session = load_session(self.vault, "session-1")
+
+        self.assertEqual(
+            [item.annotation_id for item in session], ["thought-a", "thought-b"]
+        )
+
+    def test_malformed_reading_annotation_still_fails_loudly(self):
+        (self.annotations / "broken.md").write_text(
+            "---\nannotation_id: broken\nsession_id: session-1\n---\n\nA thought.\n",
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(ValueError, "missing provenance fields"):
+            load_session(self.vault, "session-1")
+
     def test_review_can_correct_or_remove_one_annotation_without_touching_sources(self):
         original_book = self.book.read_bytes()
         original_audio = self.audio.read_bytes()
