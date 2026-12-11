@@ -425,10 +425,6 @@ class AlignmentBuilderTests(unittest.TestCase):
         self.assertEqual(options["check"], False)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SidecarNamingAndCoverageTests(unittest.TestCase):
     def test_sidecar_filename_is_derived_from_both_fingerprints(self):
         self.assertEqual(
@@ -490,3 +486,7 @@ class SidecarNamingAndCoverageTests(unittest.TestCase):
                 load_sidecar(path)
             with self.assertRaisesRegex(ValueError, "missing.json"):
                 load_sidecar(Path(directory) / "missing.json")
+
+
+if __name__ == "__main__":
+    unittest.main()

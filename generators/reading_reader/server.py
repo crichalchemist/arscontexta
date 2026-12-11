@@ -33,6 +33,7 @@ from .sidecar_index import recorded_sidecar
 
 
 _MAX_ANNOTATION_BYTES = 1_048_576
+_SIDECAR_NAME_RE = re.compile(r"^[0-9a-f]{64}-[0-9a-f]{64}\.json$")
 _STATIC_FILES = {
     "/": "index.html",
     "/reader.js": "reader.js",
@@ -452,6 +453,9 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
         recorded = recorded_sidecar(
             alignment_root, *self._pair_key(book_path, audio_path)
         )
+        if recorded is not None and not _SIDECAR_NAME_RE.fullmatch(recorded):
+            # An entry that is not a sidecar filename counts as no record.
+            recorded = None
         if defect is None and recorded and recorded != current_name:
             recorded_path = alignment_root / recorded
             try:

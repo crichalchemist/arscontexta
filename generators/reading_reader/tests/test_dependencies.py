@@ -1,7 +1,6 @@
 import dataclasses
 import hashlib
 import io
-import os
 import subprocess
 from pathlib import Path
 import tempfile
@@ -16,10 +15,6 @@ from generators.reading_reader.dependencies import (
     check_dependencies,
     download_model,
 )
-
-# Absolute on every OS: a bare "/vault" is drive-relative on Windows, which the
-# setup code correctly rejects as not absolute.
-READER_ROOT = Path(os.path.abspath("/vault/.reading-reader"))
 
 
 class DependencyPreflightTests(unittest.TestCase):

@@ -1,5 +1,4 @@
 import contextlib
-import hashlib
 import inspect
 import json
 import os
@@ -366,6 +365,20 @@ class ReadingReaderServerTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "stale")
         self.assertEqual(result["reason"], "audio has changed")
+
+    def test_index_entry_outside_the_sidecar_name_shape_is_ignored(self):
+        # A hand-edited index must not steer the server to a file outside alignment_root.
+        path = self.build_sidecar(record=False)
+        outside = self.alignment_root.parent / "outside.json"
+        outside.write_bytes(path.read_bytes())
+        path.unlink()
+        record_sidecar(
+            self.alignment_root, "books/Book.md", "books/Book.mp3", "../outside.json"
+        )
+
+        result = self.alignment_status()
+
+        self.assertEqual(result["status"], "missing")
 
     def test_status_normalizes_book_line_endings(self):
         crlf = self.book_bytes.replace(b"\n", b"\r\n")
