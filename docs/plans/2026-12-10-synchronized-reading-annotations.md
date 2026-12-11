@@ -20,6 +20,7 @@
 - `platforms/shared/skill-blocks/` is frozen. Do not modify it.
 - Test implementation logic with synthetic or public-domain fixtures only. Do not copy, upload, or commit a user's book or audiobook.
 - Any real dependency or model download must be listed with version/provider, expected size, and license, and must wait for explicit user approval. Declining leaves manual capture usable.
+- Continue model-independent implementation with synthetic transcript data while real model download and inference remain separately approval-gated.
 - Before adding Python dependencies or writing Python implementation code, invoke `@managing-python-dependencies`; use `@python-fact-grounded-coding` while implementing Python behavior.
 
 ## Task 1: Prototype whisper.cpp with Intel Vulkan/MoltenVK
