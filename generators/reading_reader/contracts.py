@@ -6,7 +6,12 @@ from dataclasses import dataclass
 import math
 import re
 from pathlib import PurePosixPath, PureWindowsPath
-from typing import List, Tuple, TypeGuard, Union
+from typing import TYPE_CHECKING, List, Tuple, Union
+
+if TYPE_CHECKING:
+    # typing.TypeGuard is Python 3.10+; the manifest's minimum is 3.9, which is
+    # what stock macOS ships as python3. Annotations here are never evaluated.
+    from typing import TypeGuard
 
 
 _FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
