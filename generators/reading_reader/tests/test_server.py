@@ -1,8 +1,10 @@
+import contextlib
 import hashlib
 import inspect
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -11,6 +13,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from generators.reading_reader import alignment as alignment_module
 from generators.reading_reader import server as server_module
 from generators.reading_reader.alignment import (
     TranscriptWord,
@@ -112,6 +115,28 @@ class ReadingReaderServerTests(unittest.TestCase):
                 "FAKE_COUNTER": str(self.counter),
             },
         )
+
+    @contextlib.contextmanager
+    def held_whisper_cli(self):
+        """Hold every transcription until the block exits, then fail it.
+
+        The build stays running for the whole block however slow the runner is,
+        and ends at once on exit instead of waiting out a timeout.
+        """
+        release = threading.Event()
+        runs = []
+
+        def held_run(command, **options):
+            runs.append(command)
+            release.wait(30)
+            raise subprocess.CalledProcessError(1, command)
+
+        with patch.object(alignment_module.subprocess, "run", side_effect=held_run):
+            try:
+                yield runs
+            finally:
+                release.set()
+                self.wait_for_build()
 
     def request_build(self, *, token, book="books/Book.md", headers=None):
         body = json.dumps({"book": book, "audio": "books/Book.mp3"}).encode("utf-8")
@@ -427,10 +452,10 @@ class ReadingReaderServerTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX shell fixture")
     def test_status_while_building_does_not_fingerprint_sources(self):
         self.use_transcribed_book()
-        self.restart_with_aligner(timeout_seconds=1)
+        self.restart_with_aligner()
         refuse = AssertionError("status must not fingerprint while building")
 
-        with self.fake_env("hang"):
+        with self.held_whisper_cli():
             self.request_build(token=self.token)
             with patch.object(
                 server_module, "_file_fingerprint", side_effect=refuse
@@ -438,7 +463,6 @@ class ReadingReaderServerTests(unittest.TestCase):
                 server_module, "_book_text_fingerprint", side_effect=refuse
             ):
                 result = self.alignment_status()
-            self.wait_for_build()
 
         self.assertEqual(result["status"], "building")
         self.assertIsInstance(result["elapsed_seconds"], float)
@@ -447,26 +471,31 @@ class ReadingReaderServerTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX shell fixture")
     def test_differently_spelled_paths_share_one_build(self):
         self.use_transcribed_book()
-        self.restart_with_aligner(timeout_seconds=1)
+        self.restart_with_aligner()
 
-        with self.fake_env("hang"):
+        with self.held_whisper_cli() as runs:
             first, _, _ = self.request_build(token=self.token)
             second, body, _ = self.request_build(
                 token=self.token, book="./books/Book.md"
             )
-            self.wait_for_build()
 
         self.assertEqual((first, second), (202, 202))
         self.assertEqual(json.loads(body), {"status": "building"})
-        self.assertEqual(self.counter.read_text(encoding="utf-8"), "run\n")
+        self.assertEqual(len(runs), 1)
 
+    @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
     def test_align_without_whisper_cli_or_model_is_refused(self):
+        unavailable = {"error": "whisper-cli is not available"}
         status, body, _ = self.request_build(token=self.token)
-        self.assertEqual(status, 409)
-        self.assertEqual(json.loads(body), {"error": "whisper-cli is not available"})
+        self.assertEqual((status, json.loads(body)), (409, unavailable))
 
         whisper_cli = self.vault.parent / "whisper-cli"
+        self.restart_server(whisper_cli=whisper_cli)
+        absent, absent_body, _ = self.request_build(token=self.token)
+        self.assertEqual((absent, json.loads(absent_body)), (409, unavailable))
+
         whisper_cli.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        whisper_cli.chmod(0o755)
         model = self.vault.parent / "ggml-base.en.bin"
         self.restart_server(whisper_cli=whisper_cli, model_path=model)
         missing, missing_body, _ = self.request_build(token=self.token)
@@ -506,11 +535,14 @@ class ReadingReaderServerTests(unittest.TestCase):
         stray.write_text("{partial", encoding="utf-8")
         unrelated = self.alignment_root / "notes.txt"
         unrelated.write_text("kept", encoding="utf-8")
+        directory = self.alignment_root / ".d.tmp"
+        directory.mkdir()
 
         self.restart_server()
 
         self.assertFalse(stray.exists())
         self.assertTrue(unrelated.exists())
+        self.assertTrue(directory.is_dir())
         self.assertEqual(self.alignment_status()["status"], "missing")
 
     def test_saves_annotation_idempotently_and_rejects_conflicting_retry(self):

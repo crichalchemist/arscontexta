@@ -601,7 +601,12 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
             return
 
         config = self._config
-        if config.whisper_cli is None:
+        whisper_cli = config.whisper_cli
+        if not (
+            whisper_cli is not None
+            and os.path.isfile(whisper_cli)
+            and os.access(whisper_cli, os.X_OK)
+        ):
             self._send_error_json(409, "whisper-cli is not available")
             return
         model = config.model_path
@@ -712,8 +717,10 @@ def create_server(
             root, annotation_directory, "annotation directory"
         )
     # A build interrupted by the last exit leaves its save_sidecar temp file behind.
+    # Only regular files; another server may have removed one already.
     for stray in alignment_root.glob(".*.tmp"):
-        stray.unlink()
+        if stray.is_file() and not stray.is_symlink():
+            stray.unlink(missing_ok=True)
     jobs = BuildJobs(
         root, alignment_root, whisper_cli, model_path, build_timeout_seconds
     )
