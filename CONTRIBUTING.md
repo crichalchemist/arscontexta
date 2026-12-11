@@ -81,9 +81,9 @@ behind exactly this. **Always pass `--repo <you>/arscontexta`.**
 
 ---
 
-## Verification — run all nineteen, expect exactly these results
+## Verification — run all twenty, expect exactly these results
 
-Sixteen run in CI on every push, **most under both bash and zsh**. Three shipped defects were bash/zsh
+Seventeen run in CI on every push, **most under both bash and zsh**. Three shipped defects were bash/zsh
 forks (unquoted word-splitting; `PIPESTATUS` reads empty under zsh); a single-shell run cannot see
 either.
 
@@ -116,6 +116,7 @@ for s in bash zsh; do
   $s reference/test/vocabulary-schema.test.sh   | tail -1   # expect: 12/12
   $s reference/test/queue-edit.test.sh          | tail -1   # expect: passed=97 failed=0
   $s reference/test/moc-sync.test.sh            | tail -1   # expect: 88 passed, 0 failed
+  $s reference/test/audio-reading.test.sh       | tail -1   # expect: passed=13 failed=0
 done
 
 ./reference/validate-kernel.sh <your-vault>            # expect: every primitive PASSes
@@ -158,7 +159,7 @@ primitive 2 for the opposite reason: it has no wiki links yet, and the check rep
 notes directory containing none. Neither is this repo failing; both are the validator describing
 the vault it was handed.
 
-**"Green" means all thirty-two CI steps ran and passed** — not that the previously-red step turned.
+**"Green" means all thirty-four CI steps ran and passed** — not that the previously-red step turned.
 Verify per-step; a skipped step is not a passing step:
 
 ```bash
@@ -368,7 +369,7 @@ time. This paragraph read "Branch from `main`" until 2026-08-25 — true through
 from #19 onward, by which point every merged PR had targeted `develop`. The guidance was
 describing a convention the repository had already left.
 
-All thirty-two CI steps must pass. State in the PR what is **not** claimed —
+All thirty-four CI steps must pass. State in the PR what is **not** claimed —
 deferred items belong in the description so a reviewer meets them as decisions, not omissions.
 
 ---

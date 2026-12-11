@@ -34,8 +34,8 @@ it.**
 
 **Everything previously listed here is FIXED** (`grep -P` on 8 sites, naive wiki-link parsing, the
 `/rethink` status split, the `self_evolution` generator gap, `/learn`'s removed Exa tools). That is
-not a claim you should take on trust: it is what the nineteen checks in `docs/verification.md` enforce — sixteen of them
-in CI, as defined by the thirty-two steps in `.github/workflows/checks.yml`. The other three are
+not a claim you should take on trust: it is what the twenty checks in `docs/verification.md` enforce — seventeen of them
+in CI, as defined by the thirty-four steps in `.github/workflows/checks.yml`. The other three are
 `validate-kernel.sh`, which needs a generated vault to run against,
 `reference/check-skillevaluator.sh`, which exits 2 — a missing precondition, not a verdict — unless
 skillevaluator and its scanners are on PATH, and
@@ -68,8 +68,8 @@ executable checks", "Twelve run in CI", `# 24` — sat correct in the same file.
 phrasing does not protect a synonym, and prose is where the synonyms live. Re-derive all four:
 
 ```bash
-ls reference/check-*.sh reference/test/*.test.sh reference/validate-kernel.sh | wc -l   # 19
-grep -c '^      - ' .github/workflows/checks.yml                                        # 32
+ls reference/check-*.sh reference/test/*.test.sh reference/validate-kernel.sh | wc -l   # 20
+grep -c '^      - ' .github/workflows/checks.yml                                        # 34
 git show main:.github/workflows/checks.yml | grep -c '^      - '                        # NO NUMERAL
 ```
 
@@ -100,7 +100,7 @@ Counting the CI steps takes the same care: `grep -c '^      - name:'` returns on
 count, because `actions/checkout` carries no `name:`. Count step *items* (`^      - `), not names:
 
 ```bash
-grep -c '^      - ' .github/workflows/checks.yml                      # 32, this tree
+grep -c '^      - ' .github/workflows/checks.yml                      # 34, this tree
 git show main:.github/workflows/checks.yml | grep -c '^      - '      # NO NUMERAL — read it,
                                                                       # do not re-mint it. This
                                                                       # line carried one through
@@ -132,7 +132,7 @@ git show main:.github/workflows/checks.yml | grep -c '^      - '      # NO NUMER
                                                                       # why the gate reads it
                                                                       # rather than trusting
                                                                       # anyone to remember
-ls reference/check-*.sh reference/test/*.test.sh reference/validate-kernel.sh | wc -l   # 19
+ls reference/check-*.sh reference/test/*.test.sh reference/validate-kernel.sh | wc -l   # 20
 ```
 
 What follows is what remains.

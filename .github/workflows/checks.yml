@@ -243,3 +243,13 @@ jobs:
         run: bash reference/test/moc-sync.test.sh
       - name: MOC sync library tests (zsh)
         run: zsh reference/test/moc-sync.test.sh
+
+      # The synchronized-reading feature is opt-in, so its generation contract
+      # lives in prose: the feature block, setup, the processing-pipeline
+      # provenance rule and the reader manifest. This suite greps those
+      # documents; it does not run generation. The reader's own Python and Node
+      # tests run in reading-reader.yml across Ubuntu, macOS and Windows.
+      - name: Audio reading generation contract (bash)
+        run: bash reference/test/audio-reading.test.sh
+      - name: Audio reading generation contract (zsh)
+        run: zsh reference/test/audio-reading.test.sh
