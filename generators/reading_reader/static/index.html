@@ -27,12 +27,11 @@
           MP3 audio path
           <input id="audio-path" name="audio" type="text" placeholder="relative/path/Title.mp3" required>
         </label>
-        <label>
-          Alignment sidecar path <span class="optional">(optional; relative to alignments)</span>
-          <input id="alignment-path" name="alignment" type="text" placeholder="Title.json">
-        </label>
         <button class="primary-button" type="submit">Load reader</button>
+        <button id="align-book" type="button" disabled>Align this book</button>
       </form>
+
+      <p id="alignment-status" class="status" role="status" aria-live="polite"></p>
 
       <p id="status" class="status" role="status" aria-live="polite">
         Enter vault-relative book and audio paths to begin.

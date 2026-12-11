@@ -564,13 +564,59 @@
     };
   }
 
+  function describeAlignmentStatus(status) {
+    const state = (status && status.status) || "missing";
+    if (state === "current") {
+      const percent = Math.round((Number(status.coverage) || 0) * 100);
+      return { label: `${percent}% aligned`, alignEnabled: false, automatic: true };
+    }
+    if (state === "building") {
+      const total = Math.max(0, Math.floor(Number(status.elapsed_seconds) || 0));
+      const seconds = String(total % 60).padStart(2, "0");
+      return { label: `Aligning… ${Math.floor(total / 60)}m ${seconds}s`, alignEnabled: false, automatic: false };
+    }
+    if (state === "failed") {
+      return { label: `Alignment failed: ${status.reason || "unknown reason"}`, alignEnabled: true, automatic: false };
+    }
+    if (state === "stale") {
+      return {
+        label: "The book or audio changed since this alignment was built. Align this book again.",
+        alignEnabled: true,
+        automatic: false,
+      };
+    }
+    return { label: "Not aligned yet. Align this book to follow the audio automatically.", alignEnabled: true, automatic: false };
+  }
+
+  async function pollAlignment(fetchStatus, onStatus, wait, intervalMs = 2000, maxErrors = 3, cancelled = () => false) {
+    let errors = 0;
+    for (;;) {
+      if (cancelled()) return { status: "cancelled" };
+      let status;
+      try {
+        status = await fetchStatus();
+        errors = 0;
+      } catch {
+        errors += 1;
+        if (errors >= maxErrors) return { status: "failed", reason: "lost contact with the reader server" };
+        await wait(intervalMs);
+        continue;
+      }
+      if (cancelled()) return { status: "cancelled" };
+      onStatus(status);
+      if (status.status !== "building") return status;
+      await wait(intervalMs);
+    }
+  }
+
   function mount(document) {
     const form = document.getElementById("load-form");
     if (!form) return;
     const elements = {
       bookPath: document.getElementById("book-path"),
       audioPath: document.getElementById("audio-path"),
-      alignmentPath: document.getElementById("alignment-path"),
+      alignButton: document.getElementById("align-book"),
+      alignmentStatus: document.getElementById("alignment-status"),
       status: document.getElementById("status"),
       focusDisplay: document.getElementById("focus-display"),
       focusMode: document.getElementById("focus-mode"),
@@ -622,6 +668,39 @@
       return response;
     };
     const clear = (node) => node.replaceChildren();
+
+    let alignRun = 0;
+    const alignmentQuery = () => new URLSearchParams({ book: bookPath, audio: audioPath }).toString();
+    const fetchAlignmentStatus = async () => {
+      const response = await request(`/api/alignment/status?${alignmentQuery()}`);
+      return response.json();
+    };
+    const showAlignment = (status) => {
+      const view = describeAlignmentStatus(status);
+      elements.alignmentStatus.textContent = view.label;
+      elements.alignmentStatus.dataset.kind = status.status === "failed" ? "error" : "info";
+      elements.alignButton.disabled = !view.alignEnabled;
+      alignmentStatus = status.status === "current" ? alignmentStatus : status.status;
+    };
+    // Fetches the sidecar only when the server reports it current, then switches to automatic mode.
+    const applyAlignmentStatus = async (status) => {
+      if (status.status !== "current") {
+        sidecar = null;
+        alignmentStatus = status.status;
+        showAlignment(status);
+        return;
+      }
+      const loaded = await (await request(`/api/alignment?${alignmentQuery()}`)).json();
+      if (!validSidecar(loaded, book)) {
+        sidecar = null;
+        alignmentStatus = "stale";
+        showAlignment({ status: "failed", reason: "alignment anchors do not match the source text" });
+        return;
+      }
+      sidecar = loaded;
+      alignmentStatus = "current";
+      showAlignment(status);
+    };
 
     function renderFocus(result) {
       lastFocusResult = result;
@@ -856,10 +935,10 @@
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      alignRun += 1;
       try {
         bookPath = elements.bookPath.value.trim();
         audioPath = elements.audioPath.value.trim();
-        const sidecarPath = elements.alignmentPath.value.trim();
         if (!bookPath.toLowerCase().endsWith(".md")) throw new Error("Book path must end in .md.");
         if (!audioPath.toLowerCase().endsWith(".mp3")) throw new Error("Audio path must end in .mp3.");
         const session = await request("/api/session");
@@ -870,41 +949,11 @@
         if (!book.sections.length) throw new Error("No Markdown sections were found.");
         sidecar = null;
         alignmentStatus = "unavailable";
-        if (sidecarPath) {
-          try {
-            const statusQuery = new URLSearchParams({
-              book: bookPath,
-              audio: audioPath,
-              path: sidecarPath,
-            });
-            const [statusResponse, sidecarResponse] = await Promise.all([
-              fetch(`/api/alignment/status?${statusQuery.toString()}`),
-              fetch(`/api/alignment?path=${encodeURIComponent(sidecarPath)}`),
-            ]);
-            if (statusResponse.ok && sidecarResponse.ok) {
-              const status = await statusResponse.json();
-              sidecar = await sidecarResponse.json();
-              alignmentStatus = status.status === "current" && validSidecar(sidecar, book)
-                ? "current"
-                : "stale";
-              if (alignmentStatus !== "current") {
-                const reason = status.status === "current"
-                  ? "Alignment anchors are invalid or do not match the source text."
-                  : status.reason || "Alignment is stale; use manual capture.";
-                say(reason, "warning");
-              } else {
-                say("Source fingerprints verified; automatic mapping is available.", "success");
-              }
-            } else {
-              alignmentStatus = "stale";
-              say("Alignment could not be verified; automatic mapping is disabled.", "warning");
-            }
-          } catch {
-            alignmentStatus = "stale";
-            say("Alignment could not be verified; automatic mapping is disabled.", "warning");
-          }
-        } else {
-          say("Manual mode: no alignment sidecar selected. Confirm a time range for each passage.", "info");
+        elements.alignButton.disabled = true;
+        try {
+          await applyAlignmentStatus(await fetchAlignmentStatus());
+        } catch (error) {
+          showAlignment({ status: "failed", reason: error.message });
         }
         preparedAlignment = prepareAlignment(book, sidecar);
         elements.audio.src = `/api/audio?path=${encodeURIComponent(audioPath)}`;
@@ -918,6 +967,33 @@
         acceptMappedTime();
       } catch (error) {
         say(error.message, "error");
+      }
+    });
+
+    elements.alignButton.addEventListener("click", async () => {
+      const run = alignRun;
+      elements.alignButton.disabled = true;
+      try {
+        await request("/api/alignment/build", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Reader-Session": token },
+          body: JSON.stringify({ book: bookPath, audio: audioPath }),
+        });
+        const final = await pollAlignment(
+          fetchAlignmentStatus,
+          (status) => { if (run === alignRun) showAlignment(status); },
+          (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+          2000,
+          3,
+          () => run !== alignRun,
+        );
+        if (run !== alignRun) return;
+        await applyAlignmentStatus(final);
+        preparedAlignment = prepareAlignment(book, sidecar);
+        acceptMappedTime();
+      } catch (error) {
+        if (run !== alignRun) return;
+        showAlignment({ status: "failed", reason: error.message });
       }
     });
 
@@ -997,11 +1073,13 @@
   return {
     beginCapture,
     buildAnnotationPayload,
+    describeAlignmentStatus,
     mapPlaybackTime,
     mapTimeToFocus,
     mount,
     parseBook,
     parseManualTimeRange,
+    pollAlignment,
     prepareAlignment,
     selectManualPassage,
     validSidecar,

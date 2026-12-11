@@ -6,10 +6,12 @@ const test = require("node:test");
 const {
   beginCapture,
   buildAnnotationPayload,
+  describeAlignmentStatus,
   mapPlaybackTime,
   mapTimeToFocus,
   parseBook,
   parseManualTimeRange,
+  pollAlignment,
   prepareAlignment,
   selectManualPassage,
 } = require("../static/reader.js");
@@ -473,4 +475,75 @@ test("uncertain alignment cannot be captured as if it were confirmed automatic m
     mode: "uncertain",
     passage: { ...passage, start: 8, end: 10 },
   }, 9), /uncertain alignment.*manual/i);
+});
+
+test("describeAlignmentStatus reports coverage and enables automatic mode only when current", () => {
+  const view = describeAlignmentStatus({ status: "current", coverage: 0.82 });
+  assert.match(view.label, /82% aligned/);
+  assert.equal(view.automatic, true);
+});
+
+test("describeAlignmentStatus offers the Align action when nothing is built", () => {
+  const view = describeAlignmentStatus({ status: "missing" });
+  assert.equal(view.alignEnabled, true);
+  assert.equal(view.automatic, false);
+  assert.match(view.label, /Align this book/);
+});
+
+test("describeAlignmentStatus blocks a second build while one runs and shows elapsed time", () => {
+  const view = describeAlignmentStatus({ status: "building", elapsed_seconds: 65 });
+  assert.equal(view.alignEnabled, false);
+  assert.match(view.label, /Aligning… 1m 05s/);
+});
+
+test("describeAlignmentStatus shows the failure reason and allows a retry", () => {
+  const view = describeAlignmentStatus({ status: "failed", reason: "boom" });
+  assert.match(view.label, /boom/);
+  assert.equal(view.alignEnabled, true);
+  assert.equal(view.automatic, false);
+});
+
+test("describeAlignmentStatus tells the reader the sources changed when stale", () => {
+  const view = describeAlignmentStatus({ status: "stale" });
+  assert.equal(view.automatic, false);
+  assert.match(view.label, /changed/);
+});
+
+test("pollAlignment keeps polling through building and reports every status", async () => {
+  const sequence = [{ status: "building" }, { status: "building" }, { status: "current" }];
+  const seen = [];
+  let calls = 0;
+  const result = await pollAlignment(
+    async () => sequence[calls++],
+    (s) => seen.push(s.status),
+    async () => {},
+  );
+  assert.equal(result.status, "current");
+  assert.equal(calls, 3);
+  assert.deepEqual(seen, ["building", "building", "current"]);
+});
+
+test("pollAlignment gives up as failed after consecutive lost contact", async () => {
+  let calls = 0;
+  const result = await pollAlignment(
+    async () => { calls += 1; throw new Error("down"); },
+    () => {},
+    async () => {},
+  );
+  assert.equal(calls, 3);
+  assert.deepEqual(result, { status: "failed", reason: "lost contact with the reader server" });
+});
+
+test("pollAlignment stops when cancelled so a page change leaves no orphan poll", async () => {
+  let calls = 0;
+  const result = await pollAlignment(
+    async () => { calls += 1; return { status: "building" }; },
+    () => {},
+    async () => {},
+    2000,
+    3,
+    () => calls >= 2,
+  );
+  assert.equal(calls, 2);
+  assert.equal(result.status, "cancelled");
 });
