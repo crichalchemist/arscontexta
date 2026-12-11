@@ -101,7 +101,7 @@ assert_contains \
   'setup never builds or installs whisper-cli'
 assert_contains \
   skills/setup/SKILL.md \
-  'brew install whisper-cpp' \
+  'brew install whisper\.cpp' \
   'setup shows a whisper-cli install command'
 assert_contains \
   skills/setup/SKILL.md \

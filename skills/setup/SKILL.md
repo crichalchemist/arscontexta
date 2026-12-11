@@ -1521,7 +1521,7 @@ manifest's `PyYAML` review/queue requirement to the user.
 
 `whisper-cli` is bring-your-own: setup never builds or installs `whisper-cli`. When the preflight
 reports it missing or incompatible, show the reason and the install commands for the user to run
-themselves: `brew install whisper-cpp` (Homebrew on macOS or Linux), or build whisper.cpp from its
+themselves: `brew install whisper.cpp` (Homebrew on macOS or Linux), or build whisper.cpp from its
 upstream source. Whether a packaged build meets the manifest's minimum version is not verified, so
 rerun the preflight afterward and report what it finds.
 
