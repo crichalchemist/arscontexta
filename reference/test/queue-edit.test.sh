@@ -410,11 +410,21 @@ eq "queue_add_task JSON: retry returns 0 without duplicate" "0:1" \
 
 # Two independent writers serialize under the queue lock and only one appends.
 F=$(mkyfix); Y="$F/ops/queue/queue.yaml"
-queue_yaml "$Y" --add-task-if-absent id=concurrent-reading source=annotation.md \
-  type=extract status=pending created=2026-12-10T12:00:00Z >/dev/null 2>"$F/writer1.err" &
+# Under bash, each writer traces itself (pid, wall-clock time) to writerN.trace, so a CI
+# failure shows how both writers got inside the lock. zsh runs the writers untraced.
+concurrent_writer() { # concurrent_writer N
+  if [ -n "${BASH_VERSION:-}" ]; then
+    exec 9>"$F/writer$1.trace"
+    BASH_XTRACEFD=9
+    PS4='+ $BASHPID $EPOCHREALTIME '
+    set -x
+  fi
+  queue_yaml "$Y" --add-task-if-absent id=concurrent-reading source=annotation.md \
+    type=extract status=pending created=2026-12-10T12:00:00Z >/dev/null 2>"$F/writer$1.err"
+}
+( concurrent_writer 1 ) &
 p1=$!
-queue_yaml "$Y" --add-task-if-absent id=concurrent-reading source=annotation.md \
-  type=extract status=pending created=2026-12-10T12:00:00Z >/dev/null 2>"$F/writer2.err" &
+( concurrent_writer 2 ) &
 p2=$!
 wait "$p1"; rc1=$?
 wait "$p2"; rc2=$?
@@ -423,6 +433,10 @@ eq "add-if-absent concurrent: both writers return 0" "0:0" "$rc1:$rc2"
 # discarded; print what each writer said so the next failure names its cause.
 [ "$rc1:$rc2" = "0:0" ] || printf '  writer 1 stderr: %s\n  writer 2 stderr: %s\n' \
   "$(cat "$F/writer1.err")" "$(cat "$F/writer2.err")"
+[ "$rc1:$rc2" = "0:0" ] || [ ! -f "$F/writer1.trace" ] || {
+  printf '  writer traces, merged by time:\n'
+  cat "$F/writer1.trace" "$F/writer2.trace" | sort -k3,3n | sed 's/^/    /'
+}
 eq "add-if-absent concurrent: one task is appended" "1" \
   "$(grep -c '^- id: concurrent-reading$' "$Y")"
 
