@@ -248,7 +248,7 @@ jobs:
       # lives in prose: the feature block, setup, the processing-pipeline
       # provenance rule and the reader manifest. This suite greps those
       # documents; it does not run generation. The reader's own Python and Node
-      # tests run in reading-reader.yml across Ubuntu, macOS and Windows.
+      # tests run in reading-reader.yml on Ubuntu and macOS.
       - name: Audio reading generation contract (bash)
         run: bash reference/test/audio-reading.test.sh
       - name: Audio reading generation contract (zsh)

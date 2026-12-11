@@ -7,11 +7,11 @@ on:
 
 jobs:
   reader:
-    # The synchronized reader is copied into generated vaults on every desktop
-    # OS, so its helper and UI tests run on all three. Routine CI never builds
-    # whisper.cpp or downloads model weights: alignment runs against synthetic
-    # transcripts and mocked dependency probes. A real dependency or model
-    # download stays behind the user's explicit approval at setup.
+    # The synchronized reader is copied into generated vaults on Linux and
+    # macOS (Windows is not supported yet), so its tests run on both. Routine
+    # CI never builds whisper.cpp or downloads model weights: alignment runs
+    # against synthetic transcripts and mocked dependency probes. A real
+    # dependency or model download stays behind the user's explicit approval.
     runs-on: ${{ matrix.os }}
     # The suite takes about 15 seconds locally. This bounds a wedged runner at
     # well under GitHub's 360-minute default, matching checks.yml's reasoning.
@@ -23,7 +23,9 @@ jobs:
       matrix:
         # ubuntu-24.04, not ubuntu-latest: from 26.04 on, setup-python has no
         # 3.9 build ("version 3.9 ... was not found for Ubuntu 26.04").
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        # Windows is out of scope for now (owner ruling 2026-12-11): review-and-
+        # queue shells out to bash, which on Windows resolves to the WSL stub.
+        os: [ubuntu-24.04, macos-latest]
         # 3.9 is manifest.yaml's declared minimum and the python3 that stock
         # macOS ships; 3.x is the newest release.
         python: ["3.9", "3.x"]
