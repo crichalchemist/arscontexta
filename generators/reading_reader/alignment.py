@@ -27,6 +27,12 @@ _SPECIAL_TOKEN_RE = re.compile(r"(?:\[_[^\]]+_\]|<\|[^|]+\|>)")
 _DEFAULT_CONFIDENCE = 0.65
 _DEFAULT_LOOKAHEAD = 20
 _MIN_SEQUENCE_WORDS = 3
+_FINGERPRINT_RE = re.compile(r"[0-9a-f]{64}")
+MIN_ALIGNMENT_COVERAGE = 0.5
+
+
+class CoverageError(ValueError):
+    """Raised when an alignment anchors too little of the book to be trusted."""
 
 
 @dataclass(frozen=True)
@@ -215,6 +221,7 @@ def build_alignment(
     engine_version: str,
     min_confidence: float = _DEFAULT_CONFIDENCE,
     lookahead_tokens: int = _DEFAULT_LOOKAHEAD,
+    min_coverage: float = MIN_ALIGNMENT_COVERAGE,
 ) -> AlignmentBuildResult:
     """Build word anchors; uncertain or unmatched words remain explicitly unanchored."""
     markdown_text = _require_markdown(markdown)
@@ -342,7 +349,59 @@ def build_alignment(
         anchors=tuple(anchors),
         unmatched=tuple(unmatched[index] for index in sorted(unmatched)),
     )
+    coverage = alignment_coverage(markdown_text, sidecar)
+    if coverage < min_coverage:
+        raise CoverageError(
+            f"alignment anchored {coverage:.1%} of the book; "
+            f"the minimum is {min_coverage:.1%}"
+        )
     return AlignmentBuildResult(sidecar=sidecar)
+
+
+def sidecar_filename(text_fingerprint: str, audio_fingerprint: str) -> str:
+    for name, value in (
+        ("text_fingerprint", text_fingerprint),
+        ("audio_fingerprint", audio_fingerprint),
+    ):
+        if not isinstance(value, str) or not _FINGERPRINT_RE.fullmatch(value):
+            raise ValueError(f"{name} must be 64 lowercase hex characters")
+    return f"{text_fingerprint}-{audio_fingerprint}.json"
+
+
+def alignment_coverage(markdown: str, sidecar: AlignmentSidecar) -> float:
+    """Share of the book's source words covered by at least one anchor."""
+    source_words = _source_words(_paragraphs(_require_markdown(markdown)))
+    if not source_words:
+        return 0.0
+    positions = {
+        (word.paragraph.chapter, word.paragraph.index, word.start)
+        for word in source_words
+    }
+    anchored = {
+        (anchor.chapter, anchor.paragraph_index, anchor.char_start)
+        for anchor in sidecar.anchors
+    } & positions
+    return len(anchored) / len(source_words)
+
+
+def load_sidecar(path: Path) -> AlignmentSidecar:
+    """Read a sidecar written by save_sidecar, enforcing the contract."""
+    source = Path(path)
+    try:
+        payload = json.loads(source.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("top level must be an object")
+        return AlignmentSidecar(
+            text_fingerprint=payload["text_fingerprint"],
+            audio_fingerprint=payload["audio_fingerprint"],
+            engine=payload["engine"],
+            engine_version=payload["engine_version"],
+            anchors=tuple(TextAnchor(**anchor) for anchor in payload["anchors"]),
+            unmatched=tuple(UnmatchedSpan(**span) for span in payload["unmatched"]),
+            schema_version=payload["schema_version"],
+        )
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(f"invalid alignment sidecar {source}: {error}") from error
 
 
 def save_sidecar(path: Path, sidecar: AlignmentSidecar) -> None:

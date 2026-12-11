@@ -7,11 +7,15 @@ import unittest
 from unittest.mock import patch
 
 from generators.reading_reader.alignment import (
+    CoverageError,
     TranscriptWord,
+    alignment_coverage,
     build_alignment,
+    load_sidecar,
     parse_whisper_json,
     run_whisper_cli,
     save_sidecar,
+    sidecar_filename,
 )
 
 
@@ -130,6 +134,7 @@ class AlignmentBuilderTests(unittest.TestCase):
             ),
             engine="whisper.cpp",
             engine_version="1.9.6-dev",
+            min_coverage=0.0,  # fixture deliberately anchors nothing
         )
 
         self.assertEqual(result.sidecar.anchors, ())
@@ -143,6 +148,7 @@ class AlignmentBuilderTests(unittest.TestCase):
             "words": (TranscriptWord("story", 0.1, 0.4, 0.99),),
             "engine": "whisper.cpp",
             "engine_version": "1.9.6-dev",
+            "min_coverage": 0.0,  # one-word transcript; only fingerprints matter
         }
         original = build_alignment("# Chapter\n\nA story begins.", b"audio", **args)
         changed_text = build_alignment(
@@ -262,6 +268,7 @@ class AlignmentBuilderTests(unittest.TestCase):
             (TranscriptWord("story", 0.1, 0.4, 0.99),),
             engine="whisper.cpp",
             engine_version="1.9.6-dev",
+            min_coverage=0.0,  # one-word transcript; only the write path matters
         )
 
         with tempfile.TemporaryDirectory() as directory:
@@ -380,3 +387,66 @@ class AlignmentBuilderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SidecarNamingAndCoverageTests(unittest.TestCase):
+    def test_sidecar_filename_is_derived_from_both_fingerprints(self):
+        self.assertEqual(
+            sidecar_filename("a" * 64, "b" * 64), "a" * 64 + "-" + "b" * 64 + ".json"
+        )
+        with self.assertRaises(ValueError):
+            sidecar_filename("x", "b" * 64)
+        with self.assertRaises(ValueError):
+            sidecar_filename("a" * 64, "B" * 64)
+
+    def test_coverage_reports_anchored_share(self):
+        markdown = "# Chapter\n\nOne two three four.\n"
+        words = tuple(
+            TranscriptWord(text, index * 0.4, index * 0.4 + 0.3, 0.98)
+            for index, text in enumerate(("One", "two", "three"))
+        )
+        result = build_alignment(
+            markdown, b"audio", words, engine="e", engine_version="1", min_coverage=0.0
+        )
+        self.assertEqual(alignment_coverage(markdown, result.sidecar), 0.75)
+
+    def test_coverage_of_a_book_with_no_words_is_zero(self):
+        result = build_alignment(
+            "# Chapter\n\n...\n", b"audio", (), engine="e", engine_version="1",
+            min_coverage=0.0,
+        )
+        self.assertEqual(alignment_coverage("# Chapter\n\n...\n", result.sidecar), 0.0)
+
+    def test_wrong_audio_build_fails_coverage_floor(self):
+        markdown = "# Chapter\n\n" + " ".join(f"word{n}" for n in range(24)) + ".\n"
+        words = tuple(
+            TranscriptWord(f"other{n}", n * 0.4, n * 0.4 + 0.3, 0.98) for n in range(24)
+        )
+        with self.assertRaisesRegex(CoverageError, r"minimum is 50\.0%"):
+            build_alignment(markdown, b"audio", words, engine="e", engine_version="1")
+
+    def test_load_sidecar_round_trips_save_sidecar(self):
+        markdown = "# Chapter\n\nOne two three four.\n"
+        words = tuple(
+            TranscriptWord(text, index * 0.4, index * 0.4 + 0.3, 0.98)
+            for index, text in enumerate(("One", "two", "three", "four"))
+        )
+        sidecar = build_alignment(
+            markdown, b"audio", words, engine="e", engine_version="1"
+        ).sidecar
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "s.json"
+            save_sidecar(path, sidecar)
+            self.assertEqual(load_sidecar(path), sidecar)
+
+    def test_load_sidecar_rejects_corrupt_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "broken.json"
+            path.write_text("{not json", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "broken.json"):
+                load_sidecar(path)
+            path.write_text('{"schema_version": 1}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "broken.json"):
+                load_sidecar(path)
+            with self.assertRaisesRegex(ValueError, "missing.json"):
+                load_sidecar(Path(directory) / "missing.json")
