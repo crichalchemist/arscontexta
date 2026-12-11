@@ -292,7 +292,19 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
         else:
             self._serve_file(path, content_type)
 
+    def _reject_foreign_host(self) -> bool:
+        # Binding to loopback does not stop DNS rebinding: a page whose hostname
+        # resolves to 127.0.0.1 reaches this port carrying its own name in Host.
+        port = self.server.server_address[1]
+        allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        if self.headers.get("Host", "").lower() in allowed:
+            return False
+        self._send_error_json(403, "requests must address the local reader host")
+        return True
+
     def do_GET(self) -> None:
+        if self._reject_foreign_host():
+            return
         request = urlsplit(self.path)
         if request.path in _STATIC_FILES:
             self._serve_static(request.path)
@@ -418,6 +430,8 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
         self._send_json(200, result)
 
     def do_POST(self) -> None:
+        if self._reject_foreign_host():
+            return
         if urlsplit(self.path).path != "/api/annotations":
             self._send_error_json(404, "not found")
             return

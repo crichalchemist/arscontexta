@@ -92,6 +92,30 @@ class ReadingReaderServerTests(unittest.TestCase):
         payload.update(overrides)
         return payload
 
+    def test_dns_rebinding_page_cannot_read_token_or_save_annotations(self):
+        # A hostile page whose hostname rebinds to 127.0.0.1 reaches this port with
+        # its own name in Host; it must get neither the write token nor vault data.
+        port = self.server.server_address[1]
+        foreign = {"Host": f"attacker.example:{port}"}
+
+        status, _, _ = self.request("/api/session", headers=foreign)
+        self.assertEqual(status, 403)
+        status, _, _ = self.request("/", headers=foreign)
+        self.assertEqual(status, 403)
+        status, _, _ = self.request(
+            "/api/annotations",
+            body=json.dumps(self.annotation_payload()).encode("utf-8"),
+            token=self.token,
+            headers=foreign,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(list((self.data / "annotations").glob("*.md")), [])
+
+        for local in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            status, body, _ = self.request("/api/session", headers={"Host": local})
+            self.assertEqual(status, 200, local)
+            self.assertEqual(json.loads(body)["token"], self.token)
+
     def test_serves_reader_book_audio_and_sidecar_without_mutating_sources(self):
         book_status, book_body, _ = self.request(
             "/api/book?" + urlencode({"path": "books/Book.md"})
