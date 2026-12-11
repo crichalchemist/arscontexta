@@ -14,14 +14,17 @@ from the derivation manifest for the user's text, audio, notes, and inbox locati
 
 Display the active mode explicitly as one of:
 
-- **Automatic alignment** — only when the approved local `whisper-cli` dependency and approved
-  `base.en` model are present and validated.
+- **Automatic alignment** — exactly when the loaded pair's sidecar matches both files' fingerprints,
+  validates, and meets the coverage floor. The reader then shows the coverage (for example "82%
+  aligned"). `whisper-cli` and the model matter only for building a sidecar.
 - **Manual capture** — always available when the feature is enabled, including when a dependency
   is absent, incompatible, declined, or fails verification. State clearly that audio focus is
   unavailable and let the reader select text and enter passage times manually.
 
 Do not silently label manual capture as synchronized alignment. An unavailable or failed optional
 dependency is a visible setup result, not a reason to block manual reading and annotation.
+Capture happens only in the reader, in automatic or manual mode. A sidecar is built from the
+reader's "Align this book" action, which needs a compatible `whisper-cli` and the verified model.
 
 ## Generated reader layout
 
@@ -34,10 +37,11 @@ Never put runtime state, alignment sidecars, or model cache beside source books,
 annotations. Resolve the inbox and all source paths from `ops/derivation-manifest.md`; do not
 assume any domain folder name.
 
-Use the provided platform launcher. It must invoke only the reader's isolated Python environment
-and fail with an explicit message if that environment is missing; never fall back to a global
-Python installation. The local service binds only to loopback. Keep the browser session local and
-do not expose the service to a network interface.
+Use the provided launcher, `launch.sh` (Linux and macOS only). It must invoke only the reader's
+isolated Python environment and fail with an explicit message if that environment is missing;
+never fall back to a global Python installation. It passes the `whisper-cli` found on `PATH`, if
+any, and the model path under `ops/reading-reader/models/`. The local service binds only to
+loopback. Keep the browser session local and do not expose the service to a network interface.
 
 ## Optional dependency approval
 
@@ -46,15 +50,19 @@ through the packaged preflight, then show the user the complete result: the exac
 incompatible executable and minimum version, whether manual capture remains available, and the
 model's name, provider, source URL, license, and expected size from `manifest.yaml`.
 
-Ask separately for explicit approval to install PyYAML for the optional review-and-queue command,
-build the alignment dependency, and download the model. Do not install, build, or download
-anything before the corresponding explicit approval. Declining any optional package or model
-action leaves manual capture available; without PyYAML, defer the review-and-queue command and
-keep annotations available in the inbox. Keep installs in the reader's isolated environment and
-the model in its separate operational cache. After an approved installation, re-run the version
-check; after an approved download, verify the expected model file is present. On any failure,
-report the exact action and error, leave automatic alignment disabled, and offer manual capture.
-Never claim success based only on an attempted command.
+`whisper-cli` is bring-your-own: setup never builds or installs `whisper-cli`. It reports the
+resolved path and version, or the exact reason it is unusable, and shows install commands for the
+user to run. Ask for explicit approval to install PyYAML into the isolated environment for the
+optional review-and-queue command. The model download needs its own explicit approval; setup then
+downloads it into `ops/reading-reader/models/` and verifies its size and SHA-256. Review-and-queue
+also runs `queue-edit.sh` with `python3` from `PATH`: setup checks that it can import PyYAML and,
+if it cannot, reports review-and-queue unavailable until the user installs it there. Do not install
+or download anything before the corresponding explicit approval. Declining any optional package or
+model action leaves manual capture available; without PyYAML, defer the review-and-queue command
+and keep annotations available in the inbox. After an approved installation or download, re-run
+the preflight. On any failure, report the exact action and error, say that alignment cannot be
+built until it is fixed, and offer manual capture. Never claim success based only on an attempted
+command.
 
 ## Annotation provenance
 

@@ -3,7 +3,6 @@ import shutil
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -67,12 +66,10 @@ class PackagedReaderTests(unittest.TestCase):
                 ),
             )
             shutil.copy2(source / "manifest.yaml", operational_root / "manifest.yaml")
-            for launcher in ("launch.sh", "launch.cmd"):
-                shutil.copy2(source / launcher, operational_root / launcher)
+            shutil.copy2(source / "launch.sh", operational_root / "launch.sh")
             self.assertTrue((operational_root / "manifest.yaml").is_file())
             self.assertTrue((package_root / "static" / "index.html").is_file())
             self.assertTrue((operational_root / "launch.sh").is_file())
-            self.assertTrue((operational_root / "launch.cmd").is_file())
             result = subprocess.run(
                 [
                     sys.executable,
@@ -95,48 +92,57 @@ class PackagedReaderTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
 
             if os.name == "nt":
-                self.skipTest(
-                    "imports verified; launch.sh is POSIX-only, launch.cmd is "
-                    "covered by test_windows_launcher_fails_loudly_without_isolated_python"
-                )
+                self.skipTest("imports verified; launch.sh is POSIX-only")
+            # The fake interpreter prints its working directory, then one argument per line.
             isolated_python = operational_root / ".venv" / "bin" / "python"
             isolated_python.parent.mkdir(parents=True)
             isolated_python.write_text(
-                "#!/bin/sh\nprintf '%s\\n' \"$PWD\"\nprintf '%s\\n' \"$*\"\n",
+                "#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$@\"\n",
                 encoding="utf-8",
             )
             isolated_python.chmod(0o755)
-            launch_result = subprocess.run(
-                ["sh", str(operational_root / "launch.sh")],
-                cwd=source.parents[1],
-                check=False,
-                capture_output=True,
-                text=True,
+            fake_whisper = generated_root / "bin" / "whisper-cli"
+            fake_whisper.parent.mkdir()
+            fake_whisper.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_whisper.chmod(0o755)
+            model_file = str(
+                generated_root / "ops" / "reading-reader" / "models"
+                / "ggml-base.en.bin"
             )
-            self.assertEqual(launch_result.returncode, 0, launch_result.stderr)
-            self.assertEqual(launch_result.stdout.splitlines()[0], str(operational_root))
-            self.assertIn("-m reader.server", launch_result.stdout)
+
+            def launch(path):
+                return subprocess.run(
+                    ["sh", str(operational_root / "launch.sh")],
+                    cwd=source.parents[1],
+                    env={**os.environ, "PATH": path},
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+
+            with_whisper = launch(f"{fake_whisper.parent}{os.pathsep}/usr/bin:/bin")
+            self.assertEqual(with_whisper.returncode, 0, with_whisper.stderr)
+            lines = with_whisper.stdout.splitlines()
+            self.assertEqual(lines[0], str(operational_root))
+            self.assertEqual(lines[1:3], ["-m", "reader.server"])
+            self.assertEqual(
+                lines[lines.index("--whisper-cli") + 1], str(fake_whisper)
+            )
+            self.assertEqual(lines[lines.index("--model-file") + 1], model_file)
+
+            # A reader without whisper-cli still starts; the server refuses builds.
+            bare_path = "/usr/bin:/bin"
+            self.assertIsNone(
+                shutil.which("whisper-cli", path=bare_path),
+                "this machine has whisper-cli in /usr/bin or /bin",
+            )
+            without_whisper = launch(bare_path)
+            self.assertEqual(without_whisper.returncode, 0, without_whisper.stderr)
+            lines = without_whisper.stdout.splitlines()
+            self.assertNotIn("--whisper-cli", lines)
+            self.assertEqual(lines[lines.index("--model-file") + 1], model_file)
         finally:
             shutil.rmtree(generated_root)
-
-    @unittest.skipUnless(os.name == "nt", "launch.cmd runs only under Windows cmd")
-    def test_windows_launcher_fails_loudly_without_isolated_python(self):
-        source = Path(__file__).resolve().parents[1] / "launch.cmd"
-        with tempfile.TemporaryDirectory() as directory:
-            operational_root = Path(directory) / "ops" / "reading-reader"
-            operational_root.mkdir(parents=True)
-            launcher = operational_root / "launch.cmd"
-            shutil.copy2(source, launcher)
-
-            result = subprocess.run(
-                ["cmd", "/c", str(launcher)],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("isolated reader Python is missing", result.stderr)
 
 
 if __name__ == "__main__":

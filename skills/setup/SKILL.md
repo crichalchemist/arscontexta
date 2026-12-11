@@ -1492,41 +1492,57 @@ Do not create this directory or include reader directions when the user declined
 does not have paired Markdown text and audio. For an enabled feature, create `ops/reading-reader/`,
 `ops/reading-reader/runtime/`, `ops/reading-reader/runtime/alignments/`, and
 `ops/reading-reader/models/`. Ensure the already-derived `{vocabulary.inbox}` directory exists.
-Copy `__init__.py`, `alignment.py`, `contracts.py`, `dependencies.py`, `server.py`, `session.py`,
-and the complete `static/` directory from `${CLAUDE_PLUGIN_ROOT}/generators/reading_reader/` into
+Copy `__init__.py`, `alignment.py`, `build_jobs.py`, `contracts.py`, `dependencies.py`, `server.py`,
+`session.py`, `sidecar_index.py`, and the complete `static/` directory from
+`${CLAUDE_PLUGIN_ROOT}/generators/reading_reader/` into
 `ops/reading-reader/reader/`; copy the versioned reader package and `manifest.yaml` together, with
-the manifest beside the package. Copy `launch.sh` and
-`launch.cmd` into `ops/reading-reader/` and substitute the actual inbox value from
-`ops/derivation-manifest.md` for `{vocabulary.inbox}` in both launchers. Keep the manifest and
-versioned reader package together; verify each package module, all static assets, both launchers,
-and the manifest exist after copying.
+the manifest beside the package. Copy `launch.sh` into `ops/reading-reader/` and substitute the
+actual inbox value from `ops/derivation-manifest.md` for `{vocabulary.inbox}` in it. Keep the
+manifest and versioned reader package together; verify each package module, all static assets, the
+launcher, and the manifest exist after copying. The reader supports Linux and macOS only.
 
-The launchers must use only `ops/reading-reader/.venv` and fail loudly if its platform-specific
-Python executable is absent; they must never fall back to system Python. Create the isolated
-environment without pip or third-party packages (`python3 -m venv --without-pip
-ops/reading-reader/.venv` on macOS/Linux; `py -3 -m venv --without-pip
-ops/reading-reader/.venv` on Windows), then run its preflight against the actual `PATH` before
-proposing optional setup. On macOS/Linux, inspect `command -v python3` and `python3 --version`;
-on Windows, inspect `where python` and `py -3 --version`. Use the isolated interpreter for the
-packaged preflight and PyYAML availability:
+The launcher must use only `ops/reading-reader/.venv` and fail loudly if `.venv/bin/python` is
+absent; it must never fall back to system Python. Create the isolated environment without pip or
+third-party packages (`python3 -m venv --without-pip ops/reading-reader/.venv`), then run its
+preflight against the actual `PATH` before proposing optional setup. Inspect `command -v python3`
+and `python3 --version`. Use the isolated interpreter for the packaged preflight and PyYAML
+availability, and `python3` from `PATH` for the review-and-queue PyYAML check:
 
 ```text
-# macOS/Linux
-ops/reading-reader/.venv/bin/python -c 'import sys, importlib.util, importlib.metadata; sys.path.insert(0, "ops/reading-reader"); from reader.dependencies import check_dependencies; print(check_dependencies()); print("PyYAML: " + importlib.metadata.version("PyYAML") if importlib.util.find_spec("yaml") else "PyYAML missing: PyYAML>=6.0,<7")'
+ops/reading-reader/.venv/bin/python -c 'import sys, importlib.util, importlib.metadata; from pathlib import Path; sys.path.insert(0, "ops/reading-reader"); from reader.dependencies import check_dependencies; print(check_dependencies(model_cache=Path("ops/reading-reader/models"))); print("PyYAML: " + importlib.metadata.version("PyYAML") if importlib.util.find_spec("yaml") else "PyYAML missing: PyYAML>=6.0,<7")'
 
-# Windows
-ops\reading-reader\.venv\Scripts\python.exe -c "import sys, importlib.util, importlib.metadata; sys.path.insert(0, 'ops/reading-reader'); from reader.dependencies import check_dependencies; print(check_dependencies()); print('PyYAML: ' + importlib.metadata.version('PyYAML') if importlib.util.find_spec('yaml') else 'PyYAML missing: PyYAML>=6.0,<7')"
+python3 -c 'import yaml' && echo "PATH python3 imports PyYAML" || echo "PATH python3 cannot import PyYAML"
 ```
 
-The preflight reports the resolved executable path and actual version (or the precise missing,
-incompatible, or probe-error reason), manual-mode availability, and model name, provider, URL,
-license, and expected bytes. Show those exact results and the manifest's `PyYAML` review/queue
-requirement to the user. Ask separately for explicit approval before installing PyYAML or building
-the optional alignment executable, and obtain a distinct explicit approval before downloading
-model data. Install only within `.venv`; store the model only under
-`ops/reading-reader/models/`. Do nothing for a declined action. Recheck installed versions and
-model presence afterward. If any action fails, report its command/action and exact failure,
-leave automatic alignment disabled, and keep the clearly labeled manual capture mode available.
+The preflight reports the resolved `whisper-cli` path and actual version (or the precise missing,
+incompatible, or probe-error reason), manual-mode availability, whether a verified model is present,
+and the model name, provider, URL, license, and expected bytes. Show those exact results and the
+manifest's `PyYAML` review/queue requirement to the user.
+
+`whisper-cli` is bring-your-own: setup never builds or installs `whisper-cli`. When the preflight
+reports it missing or incompatible, show the reason and the install commands for the user to run
+themselves: `brew install whisper-cpp` (Homebrew on macOS or Linux), or build whisper.cpp from its
+upstream source. Whether a packaged build meets the manifest's minimum version is not verified, so
+rerun the preflight afterward and report what it finds.
+
+Ask for explicit approval before installing PyYAML into `.venv`, which `reader.session` needs for
+review and queueing. Install only within `.venv`. Review-and-queue also runs the vault's
+`queue-edit.sh` with `python3` from `PATH`. When the check above shows that interpreter cannot
+import PyYAML, tell the user review-and-queue is unavailable until they install `PyYAML>=6.0,<7`
+for that `python3`; setup does not install it there.
+
+The model download needs a distinct explicit approval. After that approval, download and verify it
+with the isolated interpreter; it checks the size and SHA-256 and installs nothing on a mismatch:
+
+```text
+ops/reading-reader/.venv/bin/python -c 'import sys; from pathlib import Path; sys.path.insert(0, "ops/reading-reader"); from reader.dependencies import download_model; print(download_model(Path("ops/reading-reader/models")))'
+```
+
+Store the model only under `ops/reading-reader/models/`. Do nothing for a declined action. Rerun the
+preflight afterward to confirm installed versions and the verified model. If any action fails,
+report its command/action and exact failure; the reader still captures in manual mode but cannot
+build an alignment until it is fixed. Alignment itself starts later, from the reader's "Align this
+book" action.
 
 The reader only reads the selected Markdown and audio paths. Keep books and audio in their
 user-chosen locations, keep alignment sidecars/runtime state/model cache under `ops/reading-reader/`,
