@@ -38,7 +38,7 @@ for s in bash zsh; do
   $s reference/test/vocabulary-schema.test.sh            # 12/12
   $s reference/test/queue-edit.test.sh                   # 97/97
   $s reference/test/moc-sync.test.sh                     # 88/88
-  $s reference/test/audio-reading.test.sh                # 36/36
+  $s reference/test/audio-reading.test.sh                # 37/37
 done
 ```
 

@@ -56,8 +56,8 @@ model's name, provider, source URL, license, and expected size from `manifest.ya
 
 `whisper-cli` is bring-your-own: setup never builds or installs `whisper-cli`. It reports the
 resolved path and version, or the exact reason it is unusable, and shows install commands for the
-user to run. On Intel Macs, alignment needs a Vulkan build of `whisper-cli` with Metal off, because
-Metal builds can crash. Ask for explicit approval to install PyYAML into the isolated environment for the
+user to run. On Intel Macs, alignment needs a Vulkan build of `whisper-cli` with Metal off, because a
+Metal build crashed on an Intel Mac. Ask for explicit approval to install PyYAML into the isolated environment for the
 optional review-and-queue command. The model download needs its own explicit approval; setup then
 downloads it into `ops/reading-reader/models/` and verifies its size and SHA-256. Review-and-queue
 also runs `queue-edit.sh` with `python3` from `PATH`: setup checks that it can import PyYAML and,

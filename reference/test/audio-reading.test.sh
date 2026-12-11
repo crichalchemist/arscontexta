@@ -161,6 +161,10 @@ assert_contains \
   'feature block says Intel Macs need a Vulkan whisper-cli with Metal off'
 assert_contains \
   skills/setup/SKILL.md \
+  'Setup only displays these commands and never runs them' \
+  'setup only displays the Vulkan build commands and never runs them'
+assert_contains \
+  skills/setup/SKILL.md \
   'model download needs its own explicit approval' \
   'setup asks a separate explicit approval before downloading the model'
 assert_contains \
