@@ -60,7 +60,7 @@ Generated systems already route unprocessed material through the inbox and use `
 4. During playback, the reader highlights the mapped passage. The user pauses, types a thought, and saves an annotation record to the generated inbox.
 5. Each record links to the book and stores the quote, up to two surrounding paragraphs, passage audio interval, capture position, chapter, alignment status, and shared session identifier. The book remains unchanged.
 6. The user reviews the session captures and explicitly queues them as a batch. Existing pipeline skills process the individual records and preserve provenance into resulting notes.
-7. If the reader runtime is available but automatic alignment is unavailable, the user can manually select/identify the passage and save a timestamped record. The UI must identify this as manual mode. If reader dependencies are declined, the generated Markdown capture workflow remains available without the reader app.
+7. If the reader runtime is available but automatic alignment is unavailable, the user can manually select/identify the passage and save a timestamped record. The UI must identify this as manual mode.
 
 ## Integrity and Failure Handling
 
@@ -71,7 +71,7 @@ Generated systems already route unprocessed material through the inbox and use `
 - Treat `whisper.cpp` word-level timestamps as experimental; never claim an exact forced alignment solely from ASR output.
 - If the text/audio fingerprint changes, the old sidecar no longer matches the pair, so the reader is in manual mode until the user aligns again.
 - If a dependency is missing, incompatible, or fails to install, report the tool, check, and remediation; retain manual capture where possible.
-- If the reader runtime itself is unavailable or declined, route capture through the generated Markdown workflow rather than implying the reader app can launch.
+- If the reader runtime itself is unavailable or declined, say that reading capture is unavailable; do not imply the reader can launch.
 - Keep the reader local-only during use; do not send book text, audio, or annotations to a cloud service.
 - Do not modify the source book or audio as a side effect of capture, alignment, or queueing.
 
@@ -88,6 +88,8 @@ The implementation review found that this spec named an alignment builder but ne
 5. **Discovery.** A sidecar's filename is derived from the book and audio fingerprints, under `ops/reading-reader/runtime/alignments/`. When a pair is loaded, the server finds its sidecar; the user no longer types a sidecar path.
 6. **Scope.** Linux and macOS only, English only (`base.en`). Setup stops shipping `launch.cmd` and the Windows venv commands until Windows is supported.
 7. **Focus panel.** Keep it and specify it (Proposed Components, item 6).
+8. **No reader-free capture.** Capture happens only in the reader, in automatic or manual mode. The earlier requirement for a generated Markdown capture workflow without the reader is dropped.
+9. **Queue interpreter.** Review-and-queue keeps running the vault's `queue-edit.sh` with `python3` from `PATH`, so PyYAML is required there. Setup checks that `python3` on `PATH` can import PyYAML and, if it cannot, says review-and-queue is unavailable until it is installed. Setup does not install it there.
 
 ### Author's elaboration (not owner-reviewed)
 
@@ -100,12 +102,7 @@ These fill gaps the decisions leave. They are defaults for the plan to adopt or 
 
 ### Files this revision makes obsolete
 
-These still describe the old design and must change in the plan that implements it: `generators/features/audio-reading.md` (automatic mode tied to dependencies, "build the alignment dependency"), `skills/setup/SKILL.md` (building the alignment executable, `launch.cmd`, the Windows venv commands), `generators/reading_reader/dependencies.py` (`install_method` building whisper.cpp, the installer path), `generators/reading_reader/manifest.yaml` (`installation_requires_explicit_approval` for `whisper-cli`), and the reader's manual sidecar-path field in `static/index.html`.
-
-### Open owner decisions
-
-- Data Flow step 7 and the failure rule that routes capture through "the generated Markdown capture workflow" when the reader runtime is declined have no implementation. Options: build that workflow, or drop the requirement and rely on manual capture inside the reader.
-- Review-and-queue runs the vault's `queue-edit.sh` with the `python3` on `PATH`, and its helper imports PyYAML, while setup installs PyYAML only into the reader's `.venv`. Options: run the queue helper with the reader's `.venv` interpreter, require PyYAML on `PATH` `python3` and check it in setup, or leave it documented.
+These still describe the old design and must change in the plan that implements it: `generators/features/audio-reading.md` (automatic mode tied to dependencies, "build the alignment dependency"), `skills/setup/SKILL.md` (building the alignment executable, `launch.cmd`, the Windows venv commands; add the `PATH` `python3` PyYAML check), `generators/reading_reader/dependencies.py` (`install_method` building whisper.cpp, the installer path), `generators/reading_reader/manifest.yaml` (`installation_requires_explicit_approval` for `whisper-cli`), and the reader's manual sidecar-path field in `static/index.html`.
 
 ### Known limitations
 
@@ -132,6 +129,7 @@ Not exhaustive; these were found by the 2026-12-11 reviews.
 - A build below the coverage floor writes no sidecar and is reported as a failure.
 - Loading a pair finds its sidecar without the user typing a path; changing either source file makes that sidecar no longer apply.
 - Choosing Align twice for one pair starts one build.
+- When `python3` on `PATH` cannot import PyYAML, setup reports review-and-queue as unavailable and names the fix; reading and capture still work.
 - The Focus panel shows the word at the current playback time only in automatic mode, shows no word between anchors or on uncertain spans, and never advances on a words-per-minute clock.
 
 ## Open Implementation Research
