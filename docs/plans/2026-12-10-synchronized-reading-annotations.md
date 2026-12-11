@@ -273,3 +273,20 @@ Follow `docs/verification.md` for any broader gate required by the changed files
 **Step 5: Review and report**
 
 Review the generated output in a temporary fixture vault. Report selected engine and supported languages/OSes, dependency/model sizes and licenses, setup approval flow, manual fallback, measured anchor behavior, and any unsupported configurations. Do not claim cross-platform support until the OS matrix passes.
+
+**Task 9 result note (alignment wiring, measured 2026-12-11):**
+
+Suite counts, each run once on 2026-12-11: 93 reader Python tests, 28 Node tests, and `reference/test/audio-reading.test.sh` at 31 assertions (`passed=31 failed=0`). `generators/features/*.md` holds 18 blocks.
+
+Measured about the model and `whisper-cli`:
+- The owner approved the `base.en` model download. It was downloaded once with the branch's own `download_model` into a cache outside the repo. Size 147964211 bytes and the SHA-256 both verified, so the real download path ran once.
+- No `whisper-cli` was on PATH on the macOS 13 development machine. A copy built by another tool (hyperframes) sits outside PATH and reports `1.9.5-dev`, below the 1.9.6 floor. It supports `--output-json-full` and `--output-file`. The 1.9.6 floor is the version of the source the spike built, not a known incompatibility.
+- Homebrew's `whisper.cpp` formula is 1.9.6. On macOS 13 it builds from source with 26 dependencies, because there is no bottle. That install was in progress when this note was written. The old formula name `whisper-cpp` is an alias; `brew install whisper-cli` fails.
+
+Not verified:
+- Real inference. No real alignment has run end to end.
+- The browser end-to-end of the Align flow. It has not run yet.
+- Packaged `whisper-cli` versions beyond Homebrew's.
+- The queue-lock race (CI run 48828900332).
+- The provisional coverage floor of 0.5 and the build timeout of 3600 s.
+- The audio-reading suite total (31) is pinned in `CONTRIBUTING.md` and `docs/verification.md` by review only; `reference/check-doc-claims.sh` does not gate it.

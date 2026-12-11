@@ -112,6 +112,7 @@ Not exhaustive; these were found by the 2026-12-11 reviews.
 - The reader mints a new annotation ID per Save click, so a retry after a lost response can duplicate a record.
 - The alignment status call hashes the whole MP3 on every request.
 - The confidence threshold (`0.65`) and the anchor policy were chosen in code without the controlled fixture this spec requires, and no OS/backend matrix has been measured. All three are provisional until a real model run measures them.
+- Compatibility is checked by version only. The design above calls for a capability probe on a short bundled WAV; none exists, so a `whisper-cli` at or above 1.9.6 that lacks a needed flag or output format is not detected before a build.
 
 ## Validation Criteria
 
