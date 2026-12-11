@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import os
 import re
 import shutil
 import subprocess
+import urllib.request
 from pathlib import Path
-from typing import Callable, Iterable, Literal, Optional, Tuple
+from typing import Literal, Optional, Tuple
 
 
 _VERSION_RE = re.compile(r"(?<!\d)(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)")
+_CHUNK_BYTES = 1024 * 1024
 DependencyState = Literal["compatible", "missing", "incompatible", "error"]
 
 
@@ -21,7 +24,6 @@ class DependencySpec:
     executable: str
     minimum_version: str
     required_for: str
-    install_method: str
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,7 @@ class ModelSpec:
     url: str
     license: str
     expected_size_bytes: int
+    sha256: str
 
 
 @dataclass(frozen=True)
@@ -51,7 +54,7 @@ class PreflightReport:
     model_path: Optional[str] = None
 
     @property
-    def automatic_alignment_available(self) -> bool:
+    def can_build_alignment(self) -> bool:
         return self.model_path is not None and all(
             item.state == "compatible" for item in self.dependencies
         )
@@ -63,7 +66,6 @@ DEPENDENCY_SPECS = (
         executable="whisper-cli",
         minimum_version="1.9.6",
         required_for="automatic alignment",
-        install_method="build whisper.cpp in the isolated reader environment",
     ),
 )
 
@@ -71,14 +73,11 @@ MODEL_SPEC = ModelSpec(
     name="base.en",
     filename="ggml-base.en.bin",
     provider="ggerganov/whisper.cpp",
-    url="https://huggingface.co/ggerganov/whisper.cpp",
+    url="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
     license="MIT",
-    expected_size_bytes=142 * 1024 * 1024,
+    expected_size_bytes=147964211,
+    sha256="a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
 )
-
-Installer = Callable[[DependencySpec, Path], None]
-Downloader = Callable[[ModelSpec, Path], None]
-
 
 def _version_numbers(version: str) -> Tuple[int, int, int]:
     match = _VERSION_RE.search(version)
@@ -182,99 +181,65 @@ def whisper_cli_version(executable: str) -> str:
     return status.version
 
 
-def check_dependencies(path: Optional[str] = None) -> PreflightReport:
-    """Inspect PATH and version output without installing or downloading anything."""
+def _verification_failure(path: Path) -> Optional[str]:
+    """Return which check a model file fails ("size" or "sha256"), or None if it is intact."""
+    if path.stat().st_size != MODEL_SPEC.expected_size_bytes:
+        return "size"
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(_CHUNK_BYTES), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != MODEL_SPEC.sha256:
+        return "sha256"
+    return None
+
+
+def check_dependencies(
+    path: Optional[str] = None, *, model_cache: Optional[Path] = None
+) -> PreflightReport:
+    """Inspect PATH and the model cache without installing or downloading anything."""
     statuses = tuple(
         _status_for(spec, shutil.which(spec.executable, path=path))
         for spec in DEPENDENCY_SPECS
     )
+    model_path = None
+    if model_cache is not None:
+        candidate = model_cache / MODEL_SPEC.filename
+        if candidate.is_file() and _verification_failure(candidate) is None:
+            model_path = str(candidate)
     return PreflightReport(
         dependencies=statuses,
         model=MODEL_SPEC,
+        model_path=model_path,
     )
 
 
-def execute_approved_setup(
-    report: PreflightReport,
-    *,
-    approved_dependencies: Iterable[str],
-    approve_model_download: bool,
-    install_root: Path,
-    model_cache: Path,
-    installer: Installer,
-    downloader: Downloader,
-) -> PreflightReport:
-    """Run only explicitly approved actions, then recheck installed executables."""
-    approved_names = frozenset(approved_dependencies)
-    specs_by_name = {spec.name: spec for spec in DEPENDENCY_SPECS}
-    unknown_names = approved_names - specs_by_name.keys()
-    if unknown_names:
-        raise ValueError(
-            "approval contains dependencies absent from the manifest: "
-            + ", ".join(sorted(unknown_names))
-        )
-
-    statuses_by_name = {status.name: status for status in report.dependencies}
-    install_needed = False
-    installed_names: list[str] = []
-    for name in sorted(approved_names):
-        status = statuses_by_name.get(name)
-        if status is None:
-            raise ValueError(f"{name} is absent from the preflight report")
-        if status.state == "compatible":
-            continue
-        if status.state not in {"missing", "incompatible"}:
-            raise RuntimeError(f"cannot install {name}: {status.reason}")
-        if not install_root.is_absolute():
-            raise ValueError("install_root must be an absolute isolated path")
-        installer(specs_by_name[name], install_root)
-        install_needed = True
-        installed_names.append(name)
-
-    if install_needed:
-        executable_path = os.pathsep.join(
-            (str(install_root / "bin"), os.environ.get("PATH", ""))
-        )
-        verified = check_dependencies(path=executable_path)
-        verified_by_name = {
-            status.name: status for status in verified.dependencies
-        }
-        failures: list[str] = []
-        for name in installed_names:
-            status = verified_by_name.get(name)
-            if status is None:
-                failures.append(f"{name}: missing from post-install verification")
-            elif status.state != "compatible":
-                failures.append(f"{name}: {status.reason}")
-        if failures:
+def download_model(model_cache: Path, *, opener=urllib.request.urlopen) -> Path:
+    """Download the model, verify its size and SHA-256, and install it atomically."""
+    model_cache.mkdir(parents=True, exist_ok=True)
+    target = model_cache / MODEL_SPEC.filename
+    part = model_cache / (MODEL_SPEC.filename + ".part")
+    if part.exists():
+        part.unlink()
+    try:
+        response = opener(MODEL_SPEC.url)
+        try:
+            with open(part, "wb") as handle:
+                while True:
+                    chunk = response.read(_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    handle.write(chunk)
+        finally:
+            response.close()
+        failure = _verification_failure(part)
+        if failure is not None:
             raise RuntimeError(
-                "installed dependencies failed validation: " + "; ".join(failures)
+                f"downloaded model failed the {failure} check; nothing was installed"
             )
-        report_statuses = tuple(
-            verified_by_name.get(status.name, status)
-            for status in report.dependencies
-        )
-        report = PreflightReport(
-            dependencies=report_statuses,
-            model=report.model,
-            manual_mode_available=report.manual_mode_available,
-            model_path=report.model_path,
-        )
-
-    if approve_model_download:
-        if not model_cache.is_absolute():
-            raise ValueError("model_cache must be an absolute isolated path")
-        downloader(MODEL_SPEC, model_cache)
-        model_file = model_cache / MODEL_SPEC.filename
-        if not model_file.is_file():
-            raise RuntimeError(
-                f"model download did not produce the expected file: {model_file}"
-            )
-        report = PreflightReport(
-            dependencies=report.dependencies,
-            model=report.model,
-            manual_mode_available=report.manual_mode_available,
-            model_path=str(model_file),
-        )
-
-    return report
+        os.replace(part, target)
+    except BaseException:
+        if part.exists():
+            part.unlink()
+        raise
+    return target

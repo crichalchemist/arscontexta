@@ -9,13 +9,13 @@ optional_alignment:
   executable: whisper-cli
   minimum_version: "1.9.6"
   required_for: automatic alignment
-  installation_requires_explicit_approval: true
   model:
     name: base.en
     filename: ggml-base.en.bin
     provider: ggerganov/whisper.cpp
-    url: https://huggingface.co/ggerganov/whisper.cpp
+    url: https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
     license: MIT
-    expected_size_bytes: 148897792
+    expected_size_bytes: 147964211
+    sha256: a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002
     cache_directory: ops/reading-reader/models
     download_requires_separate_explicit_approval: true

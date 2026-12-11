@@ -1,3 +1,6 @@
+import dataclasses
+import hashlib
+import io
 import os
 import subprocess
 from pathlib import Path
@@ -11,7 +14,7 @@ from generators.reading_reader.dependencies import (
     DependencyStatus,
     PreflightReport,
     check_dependencies,
-    execute_approved_setup,
+    download_model,
 )
 
 # Absolute on every OS: a bare "/vault" is drive-relative on Windows, which the
@@ -35,24 +38,7 @@ class DependencyPreflightTests(unittest.TestCase):
         )
 
         self.assertIn("filename", MODEL_SPEC.__dataclass_fields__)
-        self.assertFalse(report.automatic_alignment_available)
-
-    def test_approved_model_download_fails_if_expected_file_is_missing(self):
-        report = PreflightReport(
-            dependencies=(),
-            model=MODEL_SPEC,
-        )
-
-        with self.assertRaisesRegex(RuntimeError, "model"):
-            execute_approved_setup(
-                report,
-                approved_dependencies=(),
-                approve_model_download=True,
-                install_root=READER_ROOT / "env",
-                model_cache=READER_ROOT / "models",
-                installer=Mock(),
-                downloader=Mock(),
-            )
+        self.assertFalse(report.can_build_alignment)
 
     def test_detects_compatible_whisper_cli_without_running_installers(self):
         executable = "/isolated/bin/whisper-cli"
@@ -80,7 +66,7 @@ class DependencyPreflightTests(unittest.TestCase):
         self.assertEqual(status.state, "compatible")
         self.assertEqual(status.version, "1.9.6-dev")
         self.assertEqual(status.path, executable)
-        self.assertFalse(report.automatic_alignment_available)
+        self.assertFalse(report.can_build_alignment)
         run.assert_called_once_with(
             [executable, "--version"],
             capture_output=True,
@@ -103,7 +89,7 @@ class DependencyPreflightTests(unittest.TestCase):
 
         self.assertEqual(report.dependencies[0].state, "missing")
         self.assertTrue(report.manual_mode_available)
-        self.assertFalse(report.automatic_alignment_available)
+        self.assertFalse(report.can_build_alignment)
         run.assert_not_called()
 
     def test_reports_incompatible_version_and_model_metadata(self):
@@ -131,7 +117,7 @@ class DependencyPreflightTests(unittest.TestCase):
         self.assertEqual(report.model, MODEL_SPEC)
         self.assertEqual(report.model.provider, "ggerganov/whisper.cpp")
         self.assertEqual(report.model.license, "MIT")
-        self.assertEqual(report.model.expected_size_bytes, 142 * 1024 * 1024)
+        self.assertEqual(report.model.expected_size_bytes, 147964211)
         self.assertEqual(DEPENDENCY_SPECS[0].name, "whisper-cli")
 
     def test_version_probe_failures_are_reported(self):
@@ -154,183 +140,97 @@ class DependencyPreflightTests(unittest.TestCase):
         self.assertEqual(report.dependencies[0].state, "error")
         self.assertIn("timed out", report.dependencies[0].reason)
 
-    def test_declining_install_and_model_download_has_no_side_effects(self):
-        report = PreflightReport(
-            dependencies=(
-                DependencyStatus(
-                    name="whisper-cli",
-                    state="missing",
-                    reason="whisper-cli was not found on PATH",
-                ),
-            ),
-            model=MODEL_SPEC,
+
+GOOD_BODY = b"0123456789abcdef"
+SMALL_SPEC = dataclasses.replace(
+    MODEL_SPEC,
+    expected_size_bytes=len(GOOD_BODY),
+    sha256=hashlib.sha256(GOOD_BODY).hexdigest(),
+)
+
+
+class FakeResponse(io.BytesIO):
+    """A urlopen result; `fail_after` raises mid-stream to model a dropped connection."""
+
+    def __init__(self, body, fail_after=None):
+        super().__init__(body)
+        self.fail_after = fail_after
+
+    def read(self, size=-1):
+        if self.fail_after is not None and self.tell() >= self.fail_after:
+            raise OSError("connection reset")
+        return super().read(size)
+
+
+class VerifiedModelDownloadTests(unittest.TestCase):
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tempdir.cleanup)
+        self.cache = Path(self.tempdir.name) / "models"
+        patcher = patch("generators.reading_reader.dependencies.MODEL_SPEC", SMALL_SPEC)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def opener_for(self, body, **kwargs):
+        response = FakeResponse(body, **kwargs)
+        self.response = response
+        return Mock(return_value=response)
+
+    def test_download_rejects_wrong_size_or_checksum(self):
+        cases = (
+            ("size", b"<html>rate limited</html>"),
+            ("sha256", b"fedcba9876543210"),
         )
-        installer = Mock()
-        downloader = Mock()
+        for label, body in cases:
+            with self.subTest(label):
+                with self.assertRaisesRegex(RuntimeError, label):
+                    download_model(self.cache, opener=self.opener_for(body))
+                self.assertEqual(list(self.cache.iterdir()), [])
+                self.assertTrue(self.response.closed)
 
-        result = execute_approved_setup(
-            report,
-            approved_dependencies=(),
-            approve_model_download=False,
-            install_root=READER_ROOT / "env",
-            model_cache=READER_ROOT / "models",
-            installer=installer,
-            downloader=downloader,
-        )
+        with self.subTest("stale part file"):
+            self.cache.mkdir(exist_ok=True)
+            part = self.cache / (SMALL_SPEC.filename + ".part")
+            part.write_bytes(b"left over from an earlier attempt")
+            with self.assertRaisesRegex(RuntimeError, "size"):
+                download_model(self.cache, opener=self.opener_for(b"short"))
+            self.assertEqual(list(self.cache.iterdir()), [])
 
-        self.assertIs(result, report)
-        installer.assert_not_called()
-        downloader.assert_not_called()
+    def test_download_leaves_nothing_when_the_connection_drops(self):
+        opener = self.opener_for(GOOD_BODY, fail_after=4)
+        with self.assertRaises(OSError):
+            download_model(self.cache, opener=opener)
+        self.assertEqual(list(self.cache.iterdir()), [])
+        self.assertTrue(self.response.closed)
 
-    def test_installs_only_approved_dependencies_and_rechecks_version(self):
-        report = PreflightReport(
-            dependencies=(
-                DependencyStatus(
-                    name="whisper-cli",
-                    state="missing",
-                    reason="whisper-cli was not found on PATH",
-                ),
-            ),
-            model=MODEL_SPEC,
-        )
-        verified = PreflightReport(
-            dependencies=(
-                DependencyStatus(
-                    name="whisper-cli",
-                    state="compatible",
-                    reason="whisper-cli 1.9.6 satisfies the minimum version",
-                    path="/vault/.reading-reader/env/bin/whisper-cli",
-                    version="1.9.6",
-                ),
-            ),
-            model=MODEL_SPEC,
-        )
-        installer = Mock()
-        downloader = Mock()
+    def test_download_writes_verified_model(self):
+        opener = self.opener_for(GOOD_BODY)
+        path = download_model(self.cache, opener=opener)
+        self.assertEqual(path, self.cache / SMALL_SPEC.filename)
+        self.assertEqual(path.read_bytes(), GOOD_BODY)
+        self.assertEqual([item.name for item in self.cache.iterdir()], [SMALL_SPEC.filename])
+        opener.assert_called_once()
+        self.assertEqual(opener.call_args[0][0], SMALL_SPEC.url)
 
-        with patch(
-            "generators.reading_reader.dependencies.check_dependencies",
-            return_value=verified,
-        ) as recheck:
-            result = execute_approved_setup(
-                report,
-                approved_dependencies=("whisper-cli",),
-                approve_model_download=False,
-                install_root=READER_ROOT / "env",
-                model_cache=READER_ROOT / "models",
-                installer=installer,
-                downloader=downloader,
-            )
-
-        installer.assert_called_once_with(
-            DEPENDENCY_SPECS[0], READER_ROOT / "env"
-        )
-        downloader.assert_not_called()
-        recheck.assert_called_once_with(
-            path=os.pathsep.join(
-                (
-                    "/vault/.reading-reader/env/bin",
-                    os.environ.get("PATH", ""),
-                )
-            )
-        )
-        self.assertEqual(result, verified)
-
-    def test_failed_post_install_version_check_is_reported(self):
-        report = PreflightReport(
-            dependencies=(
-                DependencyStatus(
-                    name="whisper-cli",
-                    state="missing",
-                    reason="whisper-cli was not found on PATH",
-                ),
-            ),
-            model=MODEL_SPEC,
-        )
-        failed = PreflightReport(
-            dependencies=(
-                DependencyStatus(
-                    name="whisper-cli",
-                    state="incompatible",
-                    reason="whisper-cli 1.8.0 is older than required 1.9.6",
-                ),
-            ),
-            model=MODEL_SPEC,
-        )
-        downloader = Mock()
-
-        with patch(
-            "generators.reading_reader.dependencies.check_dependencies",
-            return_value=failed,
-        ):
-            with self.assertRaisesRegex(RuntimeError, "failed validation"):
-                execute_approved_setup(
-                    report,
-                    approved_dependencies=("whisper-cli",),
-                    approve_model_download=True,
-                    install_root=READER_ROOT / "env",
-                    model_cache=READER_ROOT / "models",
-                    installer=Mock(),
-                    downloader=downloader,
-                )
-
-        downloader.assert_not_called()
-
-    def test_model_download_uses_separate_approval(self):
-        report = PreflightReport(
-            dependencies=(
-                DependencyStatus(
-                    name="whisper-cli",
-                    state="compatible",
-                    reason="whisper-cli 1.9.6 satisfies the minimum version",
-                    path="/usr/local/bin/whisper-cli",
-                    version="1.9.6",
-                ),
-            ),
-            model=MODEL_SPEC,
-        )
-        installer = Mock()
-        downloader = Mock(
-            side_effect=lambda model, cache: (cache / model.filename).write_bytes(
-                b"synthetic model bytes"
-            )
-        )
-
-        with tempfile.TemporaryDirectory() as directory:
-            model_cache = Path(directory).resolve()
-            result = execute_approved_setup(
-                report,
-                approved_dependencies=(),
-                approve_model_download=True,
-                install_root=READER_ROOT / "env",
-                model_cache=model_cache,
-                installer=installer,
-                downloader=downloader,
-            )
-
-            installer.assert_not_called()
-            downloader.assert_called_once_with(MODEL_SPEC, model_cache)
+    def test_preflight_reports_present_model_only_when_verified(self):
+        self.cache.mkdir()
+        target = self.cache / SMALL_SPEC.filename
+        target.write_bytes(b"fedcba9876543210")
+        with patch("generators.reading_reader.dependencies.shutil.which", return_value=None):
+            self.assertIsNone(check_dependencies(model_cache=self.cache).model_path)
+            target.write_bytes(GOOD_BODY)
             self.assertEqual(
-                result.model_path, str(model_cache / MODEL_SPEC.filename)
+                check_dependencies(model_cache=self.cache).model_path, str(target)
             )
-            self.assertTrue(result.automatic_alignment_available)
+            self.assertIsNone(check_dependencies().model_path)
 
-    def test_rejects_unlisted_dependency_approval(self):
-        report = PreflightReport(
-            dependencies=(),
-            model=MODEL_SPEC,
-        )
-
-        with self.assertRaises(ValueError):
-            execute_approved_setup(
-                report,
-                approved_dependencies=("unknown-tool",),
-                approve_model_download=False,
-                install_root=READER_ROOT / "env",
-                model_cache=READER_ROOT / "models",
-                installer=Mock(),
-                downloader=Mock(),
-            )
+    def test_declining_model_download_has_no_side_effect(self):
+        opener = Mock()
+        with patch("generators.reading_reader.dependencies.shutil.which", return_value=None):
+            with patch("generators.reading_reader.dependencies.urllib.request.urlopen", opener):
+                check_dependencies(model_cache=self.cache)
+        opener.assert_not_called()
+        self.assertFalse(self.cache.exists())
 
 
 if __name__ == "__main__":

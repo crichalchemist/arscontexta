@@ -7,13 +7,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from generators.reading_reader.dependencies import (
-    check_dependencies,
-    execute_approved_setup,
-)
+from generators.reading_reader.dependencies import check_dependencies
 
 class PackagedReaderTests(unittest.TestCase):
-    def test_missing_optional_dependency_keeps_manual_mode_without_installing(self):
+    def test_missing_optional_dependency_keeps_manual_mode(self):
         with (
             patch(
                 "generators.reading_reader.dependencies.shutil.which",
@@ -23,21 +20,9 @@ class PackagedReaderTests(unittest.TestCase):
         ):
             report = check_dependencies(path="/empty")
 
-        calls = []
-        result = execute_approved_setup(
-            report,
-            approved_dependencies=(),
-            approve_model_download=False,
-            install_root=Path("/isolated/reader/.venv"),
-            model_cache=Path("/isolated/reader/models"),
-            installer=lambda dependency, root: calls.append((dependency, root)),
-            downloader=lambda model, cache: calls.append((model, cache)),
-        )
-
         self.assertEqual(report.dependencies[0].state, "missing")
-        self.assertFalse(result.automatic_alignment_available)
-        self.assertTrue(result.manual_mode_available)
-        self.assertEqual(calls, [])
+        self.assertFalse(report.can_build_alignment)
+        self.assertTrue(report.manual_mode_available)
         run.assert_not_called()
 
     def test_capture_server_loads_without_optional_pyyaml(self):

@@ -67,7 +67,7 @@ assert_contains \
   'setup copies reader assets and dependency manifest together'
 assert_contains \
   generators/reading_reader/manifest.yaml \
-  'expected_size_bytes: 148897792' \
+  'expected_size_bytes: 147964211' \
   'dependency manifest records the model size'
 assert_contains \
   generators/reading_reader/manifest.yaml \
