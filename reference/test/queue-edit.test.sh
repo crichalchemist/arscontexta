@@ -411,14 +411,18 @@ eq "queue_add_task JSON: retry returns 0 without duplicate" "0:1" \
 # Two independent writers serialize under the queue lock and only one appends.
 F=$(mkyfix); Y="$F/ops/queue/queue.yaml"
 queue_yaml "$Y" --add-task-if-absent id=concurrent-reading source=annotation.md \
-  type=extract status=pending created=2026-12-10T12:00:00Z >/dev/null 2>&1 &
+  type=extract status=pending created=2026-12-10T12:00:00Z >/dev/null 2>"$F/writer1.err" &
 p1=$!
 queue_yaml "$Y" --add-task-if-absent id=concurrent-reading source=annotation.md \
-  type=extract status=pending created=2026-12-10T12:00:00Z >/dev/null 2>&1 &
+  type=extract status=pending created=2026-12-10T12:00:00Z >/dev/null 2>"$F/writer2.err" &
 p2=$!
 wait "$p1"; rc1=$?
 wait "$p2"; rc2=$?
 eq "add-if-absent concurrent: both writers return 0" "0:0" "$rc1:$rc2"
+# Diagnostic only (no assertion): this pair failed 2 of 4 CI runs with its stderr
+# discarded; print what each writer said so the next failure names its cause.
+[ "$rc1:$rc2" = "0:0" ] || printf '  writer 1 stderr: %s\n  writer 2 stderr: %s\n' \
+  "$(cat "$F/writer1.err")" "$(cat "$F/writer2.err")"
 eq "add-if-absent concurrent: one task is appended" "1" \
   "$(grep -c '^- id: concurrent-reading$' "$Y")"
 
