@@ -102,6 +102,8 @@ class BuildJobs:
         markdown = book_path.read_text(encoding="utf-8")
         text_fingerprint = hashlib.sha256(markdown.encode("utf-8")).hexdigest()
         audio_fingerprint = _file_fingerprint(audio_path)
+        # Probe first: an incompatible whisper-cli fails here, before a full transcription.
+        engine_version = whisper_cli_version(str(self._whisper_cli))
 
         words = run_whisper_cli(
             self._whisper_cli,
@@ -114,7 +116,7 @@ class BuildJobs:
             audio_path,
             words,
             engine="whisper.cpp",
-            engine_version=whisper_cli_version(str(self._whisper_cli)),
+            engine_version=engine_version,
         )
 
         if (

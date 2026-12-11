@@ -41,7 +41,7 @@ WHISPER_JSON = json.dumps(
 
 FAKE_WHISPER_CLI = f"""#!/bin/sh
 if [ "$1" = "--version" ]; then
-  echo "whisper.cpp version: 1.9.6"
+  echo "whisper.cpp version: ${{FAKE_VERSION:-1.9.6}}"
   exit 0
 fi
 if [ -n "$FAKE_COUNTER" ]; then
@@ -109,11 +109,12 @@ class BuildJobsTests(unittest.TestCase):
             timeout_seconds,
         )
 
-    def fake_env(self, mode=""):
+    def fake_env(self, mode="", version="1.9.6"):
         return patch.dict(
             os.environ,
             {
                 "FAKE_MODE": mode,
+                "FAKE_VERSION": version,
                 "FAKE_BOOK": str(self.book_path),
                 "FAKE_COUNTER": str(self.counter),
             },
@@ -171,6 +172,19 @@ class BuildJobsTests(unittest.TestCase):
         state = jobs.state(BOOK, AUDIO)
         self.assertEqual(state["status"], "failed")
         self.assertIn("boom", state["reason"])
+        self.assertEqual(list(self.alignment_root.iterdir()), [])
+
+    def test_whisper_cli_below_the_minimum_fails_before_transcribing(self):
+        jobs = self.jobs()
+        with self.fake_env(version="1.9.4"):
+            jobs.start(BOOK, AUDIO)
+            jobs.wait(BOOK, AUDIO, timeout=10)
+
+        state = jobs.state(BOOK, AUDIO)
+        self.assertEqual(state["status"], "failed")
+        self.assertIn("1.9.4", state["reason"])
+        self.assertIn("1.9.5", state["reason"])
+        self.assertFalse(self.counter.exists())
         self.assertEqual(list(self.alignment_root.iterdir()), [])
 
     def test_restart_after_failure_clears_the_failure(self):

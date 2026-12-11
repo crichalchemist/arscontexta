@@ -7,8 +7,8 @@ python:
       requirement: "PyYAML>=6.0,<7"
 optional_alignment:
   executable: whisper-cli
-  minimum_version: "1.9.6"
-  required_for: automatic alignment
+  minimum_version: "1.9.5"
+  required_for: building alignment
   model:
     name: base.en
     filename: ggml-base.en.bin

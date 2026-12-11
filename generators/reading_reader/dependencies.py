@@ -64,8 +64,8 @@ DEPENDENCY_SPECS = (
     DependencySpec(
         name="whisper-cli",
         executable="whisper-cli",
-        minimum_version="1.9.6",
-        required_for="automatic alignment",
+        minimum_version="1.9.5",
+        required_for="building alignment",
     ),
 )
 
@@ -173,10 +173,10 @@ def _status_for(spec: DependencySpec, path: Optional[str]) -> DependencyStatus:
 
 
 def whisper_cli_version(executable: str) -> str:
-    """Return the version whisper-cli reports, or raise with the reason it could not be read."""
+    """Return the version of a compatible whisper-cli, or raise with the reason it is not one."""
     spec = next(item for item in DEPENDENCY_SPECS if item.name == "whisper-cli")
     status = _status_for(spec, executable)
-    if status.version is None:
+    if status.state != "compatible" or status.version is None:
         raise RuntimeError(status.reason)
     return status.version
 
