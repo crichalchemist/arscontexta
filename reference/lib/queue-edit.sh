@@ -40,7 +40,7 @@ _queue_lock() {
   lockdir="$(dirname "$file")/.locks/queue.lock"
   # The mutex is an exclusive create of the lock FILE by the shell itself: under `set -C`
   # (noclobber) both bash and zsh open with O_EXCL, so exactly one racer succeeds. NOT
-  # `mkdir`: uutils coreutils (Ubuntu 26.04's default mkdir, 0.10.0) returns 0 to BOTH of two
+  # `mkdir`: uutils coreutils (Ubuntu 26.04's default mkdir, 0.10.x) returns 0 to BOTH of two
   # racing `mkdir` calls on one path — measured 464 of 500 — which voided this lock. A
   # leftover lock DIRECTORY from an older version also refuses the create, so it reads as
   # held. Only the PARENT is created, with -p.
