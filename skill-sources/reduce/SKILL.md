@@ -2,7 +2,7 @@
 name: reduce
 description: Extract structured knowledge from source material. Comprehensive extraction is the default — every insight that serves the domain gets extracted. For domain-relevant sources, skip rate must be below 10%. Zero extraction from a domain-relevant source is a BUG. Triggers on "/reduce", "/reduce [file]", "extract insights", "mine this", "process this".
 version: "1.0"
-generated_from: "arscontexta-0.10.0"
+generated_from: "arscontexta-0.11.0"
 user-invocable: true
 allowed-tools: Read, Write, Grep, Glob, mcp__qmd__query
 context: fork
@@ -191,6 +191,18 @@ If NO -> skip (RARE for domain-relevant sources — verify it is truly off-topic
 | Off-topic general content | Insight unrelated to {vocabulary.domain} | apply selectivity gate | YES |
 
 **IMPORTANT:** Categories 1-9 bypass the selectivity gate. They extract directly to the appropriate output type. The selectivity gate exists ONLY for filtering off-topic content from general sources.
+
+### Reading annotation provenance
+
+This source type is generated only when synchronized reading was explicitly enabled; otherwise
+`reading-annotation` is not part of the provenance contract. When the source task points to an
+individual reading annotation, read its YAML frontmatter as the
+primary provenance record. For every claim or enrichment extracted from it, retain a citation to
+the annotation path and annotation ID, linked book, chapter, exact quote, audio path, passage start
+and end, capture position, alignment mode, and shared session ID. Copy those values from the
+annotation; do not replace them with a citation to the full book, combine sibling annotations, or
+edit the book or audio. Put this provenance beside the existing source citation in the generated
+task file so later pipeline phases can trace each output back to the individual thought.
 
 ### Category Detection Signals
 

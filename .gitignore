@@ -4,6 +4,7 @@
 *.local.md
 .claude/settings.local.json
 .superpowers/
+.worktrees/
 __pycache__/
 *.pyc
 

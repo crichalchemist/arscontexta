@@ -400,6 +400,11 @@ research_model: "exa-research-pro | exa-research-fast | n/a"
 generated: "YYYY-MM-DDTHH:MM:SSZ"
 ~~~
 
+Only when the `audio-reading` feature is enabled, include `reading-annotation` in the generated `source_type` values; otherwise omit it and all reader-specific provenance instructions.
+A reading annotation is an individual source record; preserve its annotation ID, linked book,
+chapter, exact quote, audio path, passage start and end, capture position, alignment mode, and
+shared session ID through the processing handoff.
+
 The `research_prompt` field is the most critical — it captures the intellectual context that shaped what was returned. Knowing "I searched for X because I was exploring Y" is part of the knowledge graph.
 
 **Provenance chain:** research query (prompt preserved in YAML) -> inbox file -> {DOMAIN:process} -> {DOMAIN:notes}. Each {DOMAIN:note}'s Source footer links back to the inbox file whose YAML contains the research prompt.

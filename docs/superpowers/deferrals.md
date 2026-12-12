@@ -15,7 +15,7 @@ shipping half and left the reading half broken: a deferral in
 four-month-old plan to find out whether a question was already settled. So the same
 question gets re-litigated, or worse, silently answered the other way.
 
-**One list, read top to bottom, is the shape that works** — the same reason CLAUDE.md's
+**One list, read top to bottom, is the shape that works** — the same reason `docs/open-divergences.md`'s
 "Known open divergences" section is an ordered list in one file rather than a directory.
 
 ## How to use it
@@ -35,12 +35,22 @@ question gets re-litigated, or worse, silently answered the other way.
   the name alone does not tell you where the file is. Completed plans and their specs now
   live under `docs/superpowers/plans/archive/` and `docs/superpowers/specs/archive/`; only
   plans still being executed sit at `docs/superpowers/plans/*.md`. Resolve a `**From:**` by
-  looking in both. Prose elsewhere in this file cites full paths and was rewritten when the
+  looking in both, or in `docs/superpowers/specs/` for a spec whose plan was never written.
+  Prose elsewhere in this file cites full paths and was rewritten when the
   archive was created — the two addressing styles are intentional, not drift.
 
 ---
 
 ## Open
+
+**Swept 2026-08-26.** Every entry below was checked against the tree, running each
+re-derivation fence where one exists — 16 of the 22 carry one. **No entry here is complete:**
+none of the deferred work has since been done, and nothing moved to Closed as a result of this
+sweep. Two entries carry evidence that went stale without the deferral itself closing, and both
+are corrected in place at the end of their entry rather than by rewriting the original numbers —
+entry 27 (release tags now exist) and entry 28 (line citations moved). The sweep verified status
+only. It did not re-litigate any entry on its merits.
+
 
 ### 1. `generators/features/maintenance.md` — both link-matcher classes
 
@@ -50,12 +60,12 @@ gates); `:29` is an inlined extraction (divergence 13's class). Neither is conve
 
 **Why not:** a **recipe emitted into a generated vault's documentation cannot source a
 library the way a fence can.** Converting it changes what generation emits, which is a
-different kind of change from fixing a fence. Same blocker CLAUDE.md records for the
+different kind of change from fixing a fence. Same blocker `docs/open-divergences.md` records for the
 `generators/features/*` `rg '^status: …'` recipes.
 
 **Note the arithmetic trap:** `:29` is an *eighth* site of divergence 13's class, which
 sits outside that divergence's published search (it scans `skill-sources/` and `skills/`
-only). "Divergence 13 — all 7 closed" is therefore closed-**within-scope**, not closed.
+only). Divergence 13 is therefore closed-**within-scope**, not closed — its heading now says so itself.
 
 **Reopens if:** a mechanism exists for a generated vault's documentation to reference a
 library, or the recipes move into fences.
@@ -75,27 +85,8 @@ shipping it.
 
 **Reopens if:** the spec's examples ever become executable fixtures.
 
-**From:** same two documents. Note docs/open-divergences.md's divergence-12 table still cites `:410`;
-the true line is `:425`.
-
-### 3. `skill-sources/next:261` — the odd `LINK_LIB` spelling — CLOSED
-
-**What:** 8 sites spell `LINK_LIB="$VAULT_ROOT/ops/lib/link-extraction.sh"`; `next:261`
-spells the bare relative `LINK_LIB="ops/lib/link-extraction.sh"`, which depends on the
-fence's working directory.
-
-**Why not now:** converting it inside link-library work would mix a behaviour-neutral
-cleanup into a change whose whole risk is that reported numbers move. Fix it where it
-can be reviewed on its own.
-
-**Reopens:** immediately — this is a "do it separately", not a "do it never". Anyone
-touching `next`'s link fences should take it.
-
-**From:** `2026-08-08-link-edge-map.md`
-
-```bash
-/usr/bin/grep -rn 'LINK_LIB=' skill-sources/    # 8 prefixed, 1 bare
-```
+**From:** same two documents. Note docs/open-divergences.md's divergence-12 table cited `:410` until
+738bc82 (2026-08-09); both now agree on `:425`.
 
 ### 4. The materialized backlink cache
 
@@ -120,87 +111,9 @@ a sound staleness check is measurably cheaper than a rebuild. Both halves requir
 
 **From:** `2026-08-08-corpus-wide-passes-design.md`
 
-### 5. The 681 statusless field-vault notes — CLOSED (rationale OVERRIDDEN, not satisfied)
-
-**What:** `/reduce` will stamp `status` on new notes; 681 existing notes predate the
-stamp and violate the vault's own `required` schema (`insight-node.md:5-11`).
-
-**Why not:** the stamp is forward-only. Backfilling needs a rule for what status a
-pre-existing note should receive, and no such rule exists — inferring one from age or
-link count would assert a quality claim nothing checked.
-
-**Reopens if:** a promotion criterion is agreed that does not require reading the note.
-
-**From:** `2026-08-08-corpus-wide-passes-design.md`
-
-### 6. The `~150` vs `200` description-length disagreement — **CLOSED 2026-08-24**
-
-**CLOSED 2026-08-24 (vocabulary-integrity Unit 5), together with entry 32 item 1 as this entry
-required.** The residue was **twelve** normative sites, not the two named below: the two
-`generators/` sites, plus `reference/kernel.yaml:57` — the invariant contract, which would
-otherwise have gone on declaring `~150` while the generators feeding it said `200` — plus
-`reference/methodology.md:55` and all eight `reference/templates/*-note.md`, which teach the
-value to every vault that instantiates one. Both re-derive commands below are scoped to
-`skill-sources/ generators/ skills/` and so could not see nine of the twelve; the tree-wide form
-is in the block at the end of this entry. All twelve now read `200 chars, no trailing period`,
-the spelling `generators/features/schema.md:26` already used — the `no trailing period` clause is
-now carried uniformly, where before only two of the twelve had it.
-
-`reference/claim-map.md:84` is deliberately KEPT: it discusses the tension rather than declaring
-the value, and rewriting it would erase the record of why the question was open.
-
-```bash
-git -c core.quotePath=false ls-files -z | xargs -0 /usr/bin/grep -ln '~150' \
-  | /usr/bin/grep -v '^methodology/' | /usr/bin/grep -v '^platforms/shared/skill-blocks/' \
-  | /usr/bin/grep -v '^docs/'
-#   reference/claim-map.md           (KEEP -- discusses, does not declare)
-#   reference/semantic-vs-keyword.md ("~150 notes", a volume threshold)
-#   skills/architect/SKILL.md        ("line ~150", a line number)
-```
-
-**What:** two sites say `~150` (`generators/features/schema.md:18`,
-`skill-sources/reduce/SKILL.md:473`), three say `200`.
-
-**AMENDED 2026-08-15 — both halves of that sentence are now stale, in opposite directions.**
-`skill-sources/reduce/SKILL.md` no longer says `~150` at all: the note-lifecycle branch moved
-**both** of its sites to "max 200 chars, no trailing period". The `~150` residue is now two
-sites, and **both are in `generators/`** — `schema.md:18` and `atomic-notes.md:75`, the latter
-never named by this entry. And "three say `200`" measured **8** at the time of the audit.
-
-**This is the same residue as entry 32 item 1. Fix them together or not at all** — they were
-filed from different branches, describe the identical two files, and a reader closing one
-would leave the other looking live.
-
-**Why not:** found while counting period declarations; reconciling a length constraint
-is a separate decision from a period. **The count is "at least" — a term-keyed survey
-cannot enumerate sites that omit the term.** That caveat is exactly why this entry undercounted
-its own subject by one file for a week.
-
-```bash
-/usr/bin/grep -rn '~150' skill-sources/ generators/ skills/   # 3 = 2 generators + 1 unrelated
-/usr/bin/grep -rn '200 char\|max 200\|<=200\|<= 200' generators/ skill-sources/ | wc -l   # 8
-```
-
-**Reopens if:** anyone edits the description schema for any reason.
-
-**From:** `2026-08-08-corpus-wide-passes-design.md`
-
-### 7. Off-enum vault statuses — two different questions — CLOSED (with an inversion, see record)
-
-**What:** the field vault carries `closed` (11), `investigating` (1) — in **neither** the
-canonical enum nor its own template enum, so genuine violations. And `superseded` (3) —
-in the vault's enum, absent from canonical, so a **dialect gap** like `draft`.
-
-**Why not:** reconciling the generator with one vault's practice is a separate decision
-with a different owner. Precedent: the divergences 7–9 closure made the same call.
-
-**Reopens if:** the canonical status enum is revisited for any reason.
-
-**From:** `2026-08-08-corpus-wide-passes-design.md`
-
 ### 8. `open`'s semantics
 
-**What:** the canonical enum declares `preliminary | open | active | archived`. Nothing
+**What:** the canonical enum declares `preliminary | open | active | archived | superseded`. Nothing
 anywhere defines what `open` means or what transitions into or out of it.
 
 **Why not:** specifying it would be shipping a guessed state machine.
@@ -208,26 +121,6 @@ anywhere defines what `open` means or what transitions into or out of it.
 **Reopens if:** a vault or a skill needs the state, or it is retired from the enum.
 
 **From:** `2026-08-08-corpus-wide-passes-design.md`
-
-### 9. `check-prose-paths.sh` scope excludes two files that name repo paths — CLOSED
-
-**What:** `hooks/scripts/session-orient.sh` and
-`platforms/claude-code/hooks/session-orient.sh.template` both name repo paths in
-comments and in warning messages a user reads at SessionStart. Neither is in the gate's
-stated 8-file scope.
-
-**Why not:** the gate's scope is a **stated list**, not a discovered one, and that is
-deliberate — a shrinking scope must not read as a clean result. Widening it is a
-deliberate edit, not an oversight to patch.
-
-**Reopens:** whenever someone is editing that gate anyway.
-
-**From:** CLAUDE.md divergence 5
-
-```bash
-awk '/^SCOPE="/{f=1;next} /^"/{f=0} f&&NF' reference/check-prose-paths.sh
-grep -c 'session-orient' reference/check-prose-paths.sh    # 0 — neither is listed
-```
 
 ### 10. The contract-field assertion
 
@@ -240,7 +133,7 @@ cannot distinguish a documented-but-computed-elsewhere field from a stale one.
 
 **Reopens if:** contract markers are added to the templates.
 
-**From:** CLAUDE.md divergence 10; deferred to
+**From:** `open-divergences.md` divergence 10; deferred to
 `docs/superpowers/specs/archive/2026-08-04-ci-hardening-design.md` item 18
 
 ### 11. Divergence 16 — the three-tier validation gap
@@ -256,7 +149,7 @@ Both are generation-surface changes.
 **Reopens:** it is its own spec. Until it lands, read every "we fixed it in the
 generator" in this repo as "we fixed it for vaults not yet created."
 
-**From:** CLAUDE.md divergence 16
+**From:** `open-divergences.md` divergence 16
 
 ### 12. The `generators/` status enum declarations are not placeholder-bearing — **TRIGGER FIRED 2026-08-15; RE-DEFERRED 2026-08-24, BLOCKED ON A MECHANISM**
 
@@ -273,8 +166,12 @@ modes — if a count moves, you cannot attribute it.
 `schema.md` carries two. A file-to-file survey sees three and misses one, which is the
 blind spot divergence 15's amendment documents and `bump-version.test.sh` exists for.
 
-**Reopens:** immediately after the note-convention-and-lifecycle plan lands. This is a
-"next, separately", not a "never".
+**Reopens:** immediately after the `2026-08-15-note-lifecycle-and-description-convention.md`
+plan lands — that is the plan which shipped this vocabulary, as PR #9, and the trigger fired on
+2026-08-15 accordingly. Until 2026-08-26 this line named `note-convention-and-lifecycle`
+instead. That plan was superseded before it ever ran and will never land, so the condition as
+written named something that could not fire; the entry reads as correct only because the firing
+was recorded by hand in its title. This is a "next, separately", not a "never".
 
 **Amended 2026-08-24 (vocabulary-integrity spec).** This was carried into that spec as its sixth
 item and resequenced out on a *mechanism* finding, not on effort. `generators/` carries **0**
@@ -334,48 +231,9 @@ failure to reach.
 
 ```bash
 /usr/bin/grep -n 'grep -c \. \|\| true' platforms/claude-code/hooks/session-orient.sh.template  # line 183
-/usr/bin/grep -n 'grep -c \. \|\| true' skill-sources/graph/SKILL.md                          # line 174
-/usr/bin/grep -n 'grep -c \. \|\| true' skill-sources/stats/SKILL.md                          # lines 225, 282
+/usr/bin/grep -n 'grep -c \. \|\| true' skill-sources/graph/SKILL.md                          # line 183
+/usr/bin/grep -n 'grep -c \. \|\| true' skill-sources/stats/SKILL.md                          # lines 231, 292
 /usr/bin/grep -n 'NEVER substitute 0' platforms/claude-code/hooks/session-orient.sh.template  # line 155
-```
-
----
-
-### 14. `fence-isolation.test.sh` uses a fixed temp path, so two concurrent runs clobber each other — CLOSED
-
-**What:** `reference/test/fence-isolation.test.sh:50` sets `WORK="/tmp/fence-isolation-gate-$SELF"`.
-`$SELF` is the shell name, not a per-run token, so two runs of the same suite under the same shell
-share one directory. Observed while running the suite in the foreground beside a background sweep:
-the bash run reported `harness: extracted no fences — cannot conclude anything` and the zsh run died
-on `rm: Permission denied`.
-
-**Why not now:** CI cannot hit it — its steps are sequential — and the failure is LOUD rather than a
-false PASS, since the "cannot conclude anything" arm is doing exactly its job. Recorded because a
-local contributor running the suite twice sees a failure with no obvious cause.
-
-**CORRECTED 2026-08-09 — this entry originally said "`mktemp -d` fixes it in one line". It does
-not; it would reintroduce a defect the code already fixed.** The four comment lines above `:50`
-state why the path is pinned: assertion N asks whether a fence emitted digits, `has_digit` (`:701`)
-tests the **whole** captured file, and an `mktemp` path like `/var/folders/f2/9vss9brn…` carries
-digits — so any fence echoing a path under that root reports a defect against correct code. That was
-a measured near-miss false Critical. The entry proposed the remedy without reading the comment
-immediately above the line it cited, which is the same not-reading-the-neighbourhood error the entry
-itself is about.
-
-The real fix keeps the path **digit-free and** makes it unique, since `$SELF` is only `bash`/`zsh`
-(`:42`) and so separates the two CI jobs but not two runs of the same shell:
-
-```bash
-WORK="/tmp/fence-isolation-gate-$SELF-$(printf '%s' "$$" | tr '0-9' 'abcdefghij')"   # 91553 -> jbffd
-```
-
-**Reopens if:** CI ever runs the shells in parallel, or the fixed path is given to any check that
-fails soft instead of loud.
-
-**From:** `2026-08-04-ci-hardening.md` Task 2
-
-```bash
-/usr/bin/grep -n '/tmp/fence-isolation-gate-' reference/test/fence-isolation.test.sh   # line 50
 ```
 
 ---
@@ -395,7 +253,7 @@ resolving the path filter would add load without adding coverage.
 **Reopens if:** the `*/notes/*` filter is made vocabulary-aware, at which point the matcher becomes
 the only remaining thing keeping the guard from running.
 
-**From:** `2026-08-05-generator-vault-enforcement-gap.md` Task 1
+**From:** `2026-08-05-generator-vault-enforcement-gap.md` ## Deferrals row 6
 
 ```bash
 /usr/bin/grep -n '"matcher"' hooks/hooks.json                    # line 17, "Write"
@@ -404,46 +262,11 @@ the only remaining thing keeping the guard from running.
 
 ---
 
-### 16. `read_config.sh` — two asymmetries between the bare-key and dotted-key paths — CLOSED
-
-Closed by `d9662fd` (Task 12, `fix/post-merge-hardening`): the bare path now fails loud on a
-present-but-empty value exactly as the dotted path does, and both paths match keys fixed-string
-rather than through an interpolated ERE — pinned by the D16a/D16b assertions in
-`reference/test/threshold-namespace.test.sh`. The full entry moved to [Closed](#closed) per this
-file's own convention — **with a drift record**, because the commit that closed both asymmetries
-never touched this ledger: the entry kept asserting `52/52 — covers neither asymmetry` while the
-suite measured 56 and covered both. A status file lying about status, inside the ledger that
-exists to prevent exactly that. Kept numbered so references by number stay valid.
-
----
-
-### 17. `session-orient.sh` counts open notes recursively but their total non-recursively — CLOSED
-
-**What:** `hooks/scripts/session-orient.sh:151` counts open items with `count_notes_by_field`, which
-recurses; `:154`–`:155` compute `OBS_TOTAL`/`TENS_TOTAL` with `ls -1 ops/observations/*.md`, which
-does not. The two are combined in one sentence at `:207` — `"$OBS_COUNT pending observations (of
-$OBS_TOTAL total)"` — so a vault with open items under `ops/observations/archive/` can report a count
-larger than its own total.
-
-**Why not now:** Consistent today only by accident: no archive subdirectory in the field vault holds
-an `open` item. It is a display line that gates nothing — the threshold compares `OBS_COUNT` alone.
-
-**Reopens if:** any vault files an `open` observation or tension in a subdirectory, or `OBS_TOTAL`
-ever gains a second consumer that compares against it.
-
-**From:** `2026-08-05-generator-vault-enforcement-gap.md` Task 1
-
-```bash
-/usr/bin/grep -n 'count_notes_by_field\|OBS_TOTAL=\|TENS_TOTAL=' hooks/scripts/session-orient.sh
-```
-
----
-
 ### 18. `check-placeholder-count.sh` is range-relative in two ways that let a real change through
 
 **What:** (a) `-M` pairs a rename with an edit only while the two sides stay similar; a template
 renamed *and* rewritten end-to-end arrives as an add plus a delete and is never compared. The shape
-is now NAMED rather than silent (`NOTE: template deleted, not compared`) but is not a failure,
+is now NAMED rather than silent (`NOTE template deleted, not compared:`) but is not a failure,
 because deleting a template is legitimate. (b) Allowlist staleness is scoped to files in the diff
 range, so a fully obsolete entry survives until some range happens to touch its file again.
 
@@ -465,21 +288,9 @@ bash reference/check-placeholder-count.sh main; echo "rc=$?"    # 0 clean, 1 fin
 
 ---
 
-### 19. `check-portability.sh` check 6 — substring matching and a whitespace-split allowlist — CLOSED
-
-Closed by `cbcd48f` (Task 13, `fix/post-merge-hardening`): the hit count is now anchored and the
-allowlist `|`-delimited, born-red and mutation-proved in `guard-failure.test.sh` (60/60 → 66/66,
-both shells). The full entry moved to [Closed](#closed) per this file's own convention — **with a
-drift record**, because the closure measured the entry's central claim false: it asserted the
-substring match "fails in the safe direction by construction — a false FAIL, never a false PASS",
-and the measured failure is a false PASS (a hit line naming a deleted allowlisted path masked the
-GONE arm). Kept numbered here so references by number stay valid.
-
----
-
 ### 20. `validate-kernel.sh`'s C1 violation list caps at five
 
-**What:** `reference/validate-kernel.sh:1093` prints five offenders then `... and $((c1_missing - 5))
+**What:** `reference/validate-kernel.sh:1115` prints five offenders then `... and $((c1_missing - 5))
 more`. On the field vault C1 reports 13 violations and names 5.
 
 **Why not now:** It discloses the remainder in the same line, so it is a truncated *display* and not
@@ -493,7 +304,7 @@ more" suffix is dropped, at which point the output stops disclosing its own trun
 **From:** `2026-08-05-generator-vault-enforcement-gap.md` Task 3
 
 ```bash
-/usr/bin/grep -n 'and \$((c1_missing' reference/validate-kernel.sh        # line 1093
+/usr/bin/grep -n 'and \$((c1_missing' reference/validate-kernel.sh        # line 1115
 ```
 
 ---
@@ -521,7 +332,7 @@ would land unseen by the fence gate), or the CI-hardening spec picks up harness 
 ```bash
 # The fixture WRITE itself, not merely lines mentioning the name — a `| head -3` over
 # 'queue.yaml' returns a KNOWN_OPEN entry and two comments and proves nothing:
-/usr/bin/grep -n '> "\$v/ops/queue/queue\.yaml"' reference/test/fence-isolation.test.sh   # :204, the healthy fixture writing it
+/usr/bin/grep -n '> "\$v/ops/queue/queue\.yaml"' reference/test/fence-isolation.test.sh   # :216, the healthy fixture writing it
 ```
 
 ---
@@ -589,9 +400,9 @@ sed -n '/^FM_ALLOW="/,/^"$/p' reference/check-portability.sh | /usr/bin/grep -c 
 
 **What:** the sentence stating the gate's SCOPE count in prose ("across 11 documents") and
 republishing it inside its own bash re-derive block. Neither numeral is checked by any
-gate — `check-doc-claims.sh` reads other sentences in this file for other quantities (the
-executable-checks count, the CI-step count) and never mentions `check-prose-paths.sh` at all, so a
-gate that reads one phrasing does not protect a synonym, per this file's own opening paragraph on
+gate — `check-doc-claims.sh` reads other sentences in `docs/open-divergences.md` for other quantities
+(the executable-checks count, the CI-step count) and never mentions `check-prose-paths.sh` at all, so a
+gate that reads one phrasing does not protect a synonym, per that file's own opening paragraph on
 that exact subject. Task 14 (`fix/post-merge-hardening`) widened SCOPE from 9 to 11 and had to
 hand-correct the prose at three sites in one paragraph to keep up; the next widening faces the
 identical risk with nothing to catch it.
@@ -599,7 +410,7 @@ identical risk with nothing to catch it.
 **Why not now:** wiring this count into `check-doc-claims.sh` is a change to that gate's own
 claim-registration mechanism, not to `check-prose-paths.sh`, and is out of Task 14's stated scope
 (widen SCOPE by two named files). `check-doc-claims.sh`'s design is itself a CI-hardening-spec
-question, per the gate-table row in docs/verification.md ("Building the missing check is a
+question, per docs/verification.md ("Building the missing check is a
 gate-design question and belongs to the CI-hardening spec").
 
 **How it actually fired:** by drift, exactly as predicted, and it had already fired before the
@@ -636,15 +447,16 @@ awk '/^SCOPE="/{f=1;next} /^"/{f=0} f&&NF' reference/check-prose-paths.sh | /usr
 
 ### 25. `check-prose-paths.sh` is zsh-broken by an unquoted `for f in $SCOPE`
 
-**What:** `reference/check-prose-paths.sh:74` reads `for f in $SCOPE; do`, where `SCOPE` is a
+**What:** `reference/check-prose-paths.sh:79` reads `for f in $SCOPE; do`, where `SCOPE` is a
 multi-line heredoc variable. Under zsh, an unquoted `$SCOPE` in a `for` list is not word-split
-(`SH_WORD_SPLIT` is off by default), so the entire 11-line SCOPE blob collapses into a single
+(`SH_WORD_SPLIT` is off by default), so the entire SCOPE blob collapses into a single
 "filename" argument — the loop body runs once against a string that is not a real path, fails the
 existence/readability test, and the script reports `ERROR <blob> is in scope but missing or
 unreadable` followed by `FAIL: scope is empty -- no files scanned`. Under bash the same script scans
-all 11 files correctly (`scanned 11 files, checked 267 repo paths, 0 missing`, `PROSE PATHS: PASS`).
+every SCOPE file correctly (measured on the 11-file branch where this was found:
+`scanned 11 files, checked 267 repo paths, 0 missing`, `PROSE PATHS: PASS`).
 This is pre-existing and independent of Task 14's SCOPE widening — it reproduces on the unwidened
-9-file SCOPE just as it does on the current 11-file one.
+9-file SCOPE just as it does on the current, wider one.
 
 This exact bug class is pre-named as a risk by this task's own governing plan — Global Constraint #2
 (`docs/superpowers/plans/archive/2026-08-09-post-merge-hardening.md:54`), verbatim: *"zsh also does **not**
@@ -653,9 +465,9 @@ an unconverted instance of exactly that named pattern, in a file this same task 
 noticing the fork.
 
 **The mitigation, and why it matters:** this is not a silent failure. The guard's own
-zero-paths-extracted design (`found -eq 0` → exit 2, distinct from exit 1 for a genuine missing-path
+zero-files-scanned design (`scanned -eq 0` → exit 2, distinct from exit 1 for a genuine missing-path
 finding — the property Task 14 preserved and re-verified) is what catches it: the collapsed blob
-fails to resolve as a path, `found` stays 0, and the script exits loud with `FAIL: scope is empty --
+fails to resolve as a path, `scanned` stays 0, and the script exits loud with `FAIL: scope is empty --
 no files scanned. This is a broken check, not a clean repo.` A reader who runs this under zsh gets an
 unambiguous failure, not a false PASS. What is missing is not loudness but a *documented* invocation
 contract: unlike `check-portability.sh`, which `guard-failure.test.sh` pins to `bash "$GUARD"` because
@@ -666,13 +478,13 @@ that matters here, not bash-vs-zsh in the abstract.
 **Why not now:** fixing the fork (rewriting the loop as `while IFS= read -r f; do … done <<<"$SCOPE"`,
 per the plan's own prescribed remedy) is a change to `check-prose-paths.sh`'s shell-portability
 posture, not to its SCOPE list — out of Task 14's stated scope (widen SCOPE by two named files).
-Every documented invocation of this script in this repo (`CLAUDE.md`, CI, `.pre-commit-config.yaml`)
+Every documented invocation of this script in this repo (`docs/verification.md`, `CONTRIBUTING.md`, CI)
 already spells `bash reference/check-prose-paths.sh`, so the fork has no organic trigger today; but
 that same sentence was true of `check-portability.sh` until a human typed `zsh` in front of a
 different script (`bump-version.sh`) and shipped a live zsh fork anyway.
 
 **Reopens if:** anyone invokes this script under zsh (by habit, by a new CI matrix leg, or by
-following this file's own "Run every suite under BOTH bash and zsh" constraint literally onto a
+following the plan's own "Run every suite under BOTH bash and zsh" constraint literally onto a
 script that is not a suite), or if a future task hardens `check-prose-paths.sh`'s shell portability
 and this entry should close alongside it. The fix, when taken, should also add a
 `guard-failure.test.sh`-style pin (or an explicit `check-prose-paths.sh` header comment) recording
@@ -683,8 +495,8 @@ which shell(s) it is invoked under, so the posture stops being accidental either
 (coordinator finding, Important 2)
 
 ```bash
-grep -n 'for f in \$SCOPE' reference/check-prose-paths.sh   # :74, the unquoted for-list
-bash reference/check-prose-paths.sh; echo "bash rc=$?"      # rc=0, PASS, 11 files scanned
+grep -n 'for f in \$SCOPE' reference/check-prose-paths.sh   # :79, the unquoted for-list
+bash reference/check-prose-paths.sh; echo "bash rc=$?"      # rc=0, PASS, every SCOPE file scanned
 zsh  reference/check-prose-paths.sh; echo "zsh rc=$?"       # rc=2, "scope is empty", loud FAIL
 grep -n 'word-split' docs/superpowers/plans/archive/2026-08-09-post-merge-hardening.md   # :54, the named risk class
 ```
@@ -711,7 +523,8 @@ fail-loud contract — and **F6** — `/health` Category 9 audited `link-extract
 are already fixed on this branch (Task 8, `694e880`: `queue_edit`'s commit step is now guarded —
 the F1a/F1b assertions; Task 12a: `QUEUE_EDIT_VERSION` moved 1→2; Task 9, `69003a1`: `/health`'s
 shared `check_lib` helper now covers all three
-libraries), and CLAUDE.md's `QUEUE_EDIT_VERSION` paragraph (added by task 15) already documents the
+libraries), and `docs/verification.md`'s `QUEUE_EDIT_VERSION` paragraph (added by task 15, moved
+by the 2026-08-23 split) already documents the
 fixed state. What this entry closes is a different gap: the provenance fact itself — a PR silently
 carrying undescribed backport work past the review its own findings are numbered against — already
 exists as tracked, committed, non-gitignored prose (`docs/superpowers/specs/archive/2026-08-09-post-merge-hardening-design.md`'s
@@ -784,6 +597,27 @@ done                                                               # 16, five ti
 
 ---
 
+
+**Evidence stale as of 2026-08-26; the deferral itself stays open.** The block above measures
+three things that have since moved. The cache under
+`~/.claude/plugins/cache/agenticnotetaking/arscontexta/` holds `0.10.0` alone as of 2026-10-09 (16
+`skill-sources/` directories, complete): the "a cache can be pruned" caveat has happened, and the
+five-baseline premise above no longer holds. `git tag` now returns **7**, not 0: v0.8.0, v0.9.0, v0.9.5,
+v0.9.6, v0.9.7, v0.9.9 and v0.10.0 were backfilled onto their release commits on 2026-08-25.
+The stamps are no longer `arscontexta-v1.6` either — this tree carries 17 at
+`arscontexta-0.10.0`, plus 8 `{version}` and 1 `{current_plugin_version}` placeholders that
+setup substitutes at generation time. This bears directly on the reopening condition, which
+names release tags and a pinned per-vault baseline as the baseline-retention mechanism whose
+absence justified withholding: **that half now exists.** The withholding is unchanged, because
+the other half has not happened — no vault has reported customization lost to the replace path.
+
+```bash
+git tag | wc -l                                                          # 7
+ls -1 ~/.claude/plugins/cache/agenticnotetaking/arscontexta/             # 0.10.0 only (five versions when this entry was filed)
+/usr/bin/grep -rho 'generated_from: "arscontexta-[^"]*"' skills/ skill-sources/ \
+  | sort | uniq -c                                                       # 17 at 0.10.0
+```
+
 ### 28. `TENS_TOTAL`'s `find -H` has no symlink fixture of its own
 
 **What:** `hooks/scripts/session-orient.sh:159` computes `TENS_TOTAL` with `find -H`, added by
@@ -814,6 +648,19 @@ verify it red against a `-H`-less `:159`, then touch the hook.
 
 ---
 
+
+**Line citations stale as of 2026-08-26; the deferral itself stays open.** Every `:158` and
+`:159` above now reads `:194` and `:195`. `find -H` sits at three sites in the hook: `:177`
+inside a per-directory loop, `:194` for `OBS_TOTAL`, and `:195` for `TENS_TOTAL` — so the D17
+block described above is `:194`-`:195`. The original numbers are left standing rather than
+rewritten, because they record what was measured when the entry was filed; entry 13 carries the
+same kind of correction for that hook's template. No symlink fixture was added, so the substance of
+this deferral is untouched.
+
+```bash
+/usr/bin/grep -n 'find -H' hooks/scripts/session-orient.sh   # :177 loop, :194 obs, :195 tensions
+```
+
 ### 29. `comm`-collation residue: two stale rationales inside the governed trees, two unpinned sites outside them
 
 **What:** Two survivors of Task 4's collation work, both the "conclusion true, reasoning false"
@@ -824,7 +671,7 @@ identical COLLATION does, which graph's own later comment states in full. The in
 themselves are now pinned `LC_ALL=C comm` (final fix round), so the conclusion stays true for a
 new reason; the prose survives to teach the fallacy to the next reader. Anchor on the phrase, not
 the line numbers — they drift. (b) The same sweep found the unpinned-`comm` class survives
-outside the trees the review named: `reference/validate-kernel.sh:520`'s dangling-count `comm`
+outside the trees the review named: `reference/validate-kernel.sh:542`'s dangling-count `comm`
 (both operands C-sorted, the collation requirement argued in its own comment a few lines up) and
 `scripts/sync-thinking.sh`'s three `comm`s (unsorted `echo` operands — a different and worse
 state).
@@ -847,7 +694,7 @@ minors), promoted and extended by the final fix round.
 # command's first spelling did exactly that, a pattern narrower than its class.
 /usr/bin/grep -rn 'makes comm valid' skill-sources/                        # 2 — the two stale rationales
 /usr/bin/grep -rn '\bcomm -[0-9]' reference/validate-kernel.sh scripts/sync-thinking.sh \
-  | /usr/bin/grep -v 'LC_ALL=C comm'                                       # the unpinned survivors (one hit is validate-kernel's :508 comment)
+  | /usr/bin/grep -v 'LC_ALL=C comm'                                       # the unpinned survivors (one hit is validate-kernel's :530 comment)
 ```
 
 ---
@@ -890,7 +737,7 @@ record, not a claim about the tree.
 
 ### 32. Note-lifecycle branch — nine items, of which two are live, seven are MOOT, and one is not a deferral
 
-**From:** `docs/superpowers/plans/2026-08-15-note-lifecycle-and-description-convention.md`,
+**From:** `2026-08-15-note-lifecycle-and-description-convention.md`,
 whose own `## Deferrals` section reads "Nothing else." That was true when written and is no
 longer, which is why these land here rather than only in commit messages and a gitignored
 ledger — divergence 10's rule.
@@ -923,11 +770,11 @@ test -e reference/migrate-note-lifecycle.sh || echo "GONE at HEAD"
    Both belong to the generators tree rather than to `/reduce`, which is why Task 3 left them.
    **CLOSED 2026-08-24.** Two was itself an undercount — the term-keyed survey was scoped to
    `generators/` and could not see `reference/`, where nine more sites lived. Twelve in total.
-   A third hit, `skills/architect/SKILL.md:482`, is the phrase `"line ~150"` — a line-number
+   A third hit, `skills/architect/SKILL.md:484`, is the phrase `"line ~150"` — a line-number
    reference, not a description-length claim — and is correctly out of scope.
 
    ```bash
-   /usr/bin/grep -rn '~150' skill-sources/ generators/ skills/    # 3 = 2 generators + 1 unrelated
+   /usr/bin/grep -rn '~150' skill-sources/ generators/ skills/    # 1 — the unrelated architect hit only
    ```
 
 2. **`/verify`'s promotion gate names three checks; it is a defensible subset of the
@@ -1058,6 +905,20 @@ git -c core.quotePath=false ls-files | /usr/bin/grep ' ' \
   | /usr/bin/grep -c '^\(skill-sources\|skills\|platforms\|reference\|generators\)/'   # 0 — scanned trees
 ```
 
+
+**Deferral text, merged from `## Open` on 2026-08-26.** The ledger carried this item in both sections at once; the convention is one entry that MOVES, so the original deferral now sits with its closure rather than reading as open work.
+
+#### 19. `check-portability.sh` check 6 — substring matching and a whitespace-split allowlist — CLOSED
+
+Closed by `cbcd48f` (Task 13, `fix/post-merge-hardening`): the hit count is now anchored and the
+allowlist `|`-delimited, born-red and mutation-proved in `guard-failure.test.sh` (60/60 → 66/66,
+both shells). The full entry moved to [Closed](#closed) per this file's own convention — **with a
+drift record**, because the closure measured the entry's central claim false: it asserted the
+substring match "fails in the safe direction by construction — a false FAIL, never a false PASS",
+and the measured failure is a false PASS (a hit line naming a deleted allowlisted path masked the
+GONE arm). Kept numbered here so references by number stay valid.
+
+---
 ### 16. `read_config.sh` — two asymmetries between the bare-key and dotted-key paths
 
 **CLOSED 2026-08-15, and the closure was recorded by a later fix round rather than by the commit
@@ -1101,6 +962,21 @@ key, which makes (b) reachable; or a bare key is added whose empty value is mean
 bash reference/test/threshold-namespace.test.sh | tail -1       # 52/52 — covers neither asymmetry
 ```
 
+
+**Deferral text, merged from `## Open` on 2026-08-26.** The ledger carried this item in both sections at once; the convention is one entry that MOVES, so the original deferral now sits with its closure rather than reading as open work.
+
+#### 16. `read_config.sh` — two asymmetries between the bare-key and dotted-key paths — CLOSED
+
+Closed by `d9662fd` (Task 12, `fix/post-merge-hardening`): the bare path now fails loud on a
+present-but-empty value exactly as the dotted path does, and both paths match keys fixed-string
+rather than through an interpolated ERE — pinned by the D16a/D16b assertions in
+`reference/test/threshold-namespace.test.sh`. The full entry moved to [Closed](#closed) per this
+file's own convention — **with a drift record**, because the commit that closed both asymmetries
+never touched this ledger: the entry kept asserting `52/52 — covers neither asymmetry` while the
+suite measured 56 and covered both. A status file lying about status, inside the ledger that
+exists to prevent exactly that. Kept numbered so references by number stay valid.
+
+---
 ### 31. `README.md` declares the version but `bump-version.sh` cannot manage it
 
 **What:** `README.md:12` carries `**v0.9.9** · Claude Code plugin · MIT` — a real version
@@ -1133,6 +1009,58 @@ bash scripts/bump-version.sh --audit | tail -3        # reports README every run
 
 ---
 
+
+### 6. The `~150` vs `200` description-length disagreement — **CLOSED 2026-08-24**
+**CLOSED 2026-08-24 (vocabulary-integrity Unit 5), together with entry 32 item 1 as this entry
+required.** The residue was **twelve** normative sites, not the two named below: the two
+`generators/` sites, plus `reference/kernel.yaml:57` — the invariant contract, which would
+otherwise have gone on declaring `~150` while the generators feeding it said `200` — plus
+`reference/methodology.md:55` and all eight `reference/templates/*-note.md`, which teach the
+value to every vault that instantiates one. Both re-derive commands below are scoped to
+`skill-sources/ generators/ skills/` and so could not see nine of the twelve; the tree-wide form
+is in the block at the end of this entry. All twelve now read `200 chars, no trailing period`,
+the spelling `generators/features/schema.md:26` already used — the `no trailing period` clause is
+now carried uniformly, where before only two of the twelve had it.
+
+`reference/claim-map.md:84` is deliberately KEPT: it discusses the tension rather than declaring
+the value, and rewriting it would erase the record of why the question was open.
+
+```bash
+git -c core.quotePath=false ls-files -z | xargs -0 /usr/bin/grep -ln '~150' \
+  | /usr/bin/grep -v '^methodology/' | /usr/bin/grep -v '^platforms/shared/skill-blocks/' \
+  | /usr/bin/grep -v '^docs/'
+#   reference/claim-map.md           (KEEP -- discusses, does not declare)
+#   reference/semantic-vs-keyword.md ("~150 notes", a volume threshold)
+#   skills/architect/SKILL.md        ("line ~150", a line number)
+```
+
+**What:** two sites say `~150` (`generators/features/schema.md:18`,
+`skill-sources/reduce/SKILL.md:473`), three say `200`.
+
+**AMENDED 2026-08-15 — both halves of that sentence are now stale, in opposite directions.**
+`skill-sources/reduce/SKILL.md` no longer says `~150` at all: the note-lifecycle branch moved
+**both** of its sites to "max 200 chars, no trailing period". The `~150` residue is now two
+sites, and **both are in `generators/`** — `schema.md:18` and `atomic-notes.md:75`, the latter
+never named by this entry. And "three say `200`" measured **8** at the time of the audit.
+
+**This is the same residue as entry 32 item 1. Fix them together or not at all** — they were
+filed from different branches, describe the identical two files, and a reader closing one
+would leave the other looking live.
+
+**Why not:** found while counting period declarations; reconciling a length constraint
+is a separate decision from a period. **The count is "at least" — a term-keyed survey
+cannot enumerate sites that omit the term.** That caveat is exactly why this entry undercounted
+its own subject by one file for a week.
+
+```bash
+/usr/bin/grep -rn '~150' skill-sources/ generators/ skills/   # 3 = 2 generators + 1 unrelated
+/usr/bin/grep -rn '200 char\|max 200\|<=200\|<= 200' generators/ skill-sources/ | wc -l   # 8
+```
+
+**Reopens if:** anyone edits the description schema for any reason.
+
+**From:** `2026-08-08-corpus-wide-passes-design.md`
+
 ## Closed by the 2026-08-15 audit
 
 **Six entries, and only two were closed by the note-lifecycle branch.** The other four were
@@ -1153,6 +1081,27 @@ Closed by `fix/post-merge-hardening`, not by this branch. All nine sites are now
 /usr/bin/grep -rn 'LINK_LIB=' skill-sources/ | grep -vc 'VAULT_ROOT'  # 0
 ```
 
+
+**Deferral text, merged from `## Open` on 2026-08-26.** The ledger carried this item in both sections at once; the convention is one entry that MOVES, so the original deferral now sits with its closure rather than reading as open work.
+
+#### 3. `skill-sources/next:261` — the odd `LINK_LIB` spelling — CLOSED
+
+**What:** 8 sites spell `LINK_LIB="$VAULT_ROOT/ops/lib/link-extraction.sh"`; `next:261`
+spells the bare relative `LINK_LIB="ops/lib/link-extraction.sh"`, which depends on the
+fence's working directory.
+
+**Why not now:** converting it inside link-library work would mix a behaviour-neutral
+cleanup into a change whose whole risk is that reported numbers move. Fix it where it
+can be reviewed on its own.
+
+**Reopens:** immediately — this is a "do it separately", not a "do it never". Anyone
+touching `next`'s link fences should take it.
+
+**From:** `2026-08-08-link-edge-map.md`
+
+```bash
+/usr/bin/grep -rn 'LINK_LIB=' skill-sources/    # 8 prefixed, 1 bare
+```
 ### 5. The 681 statusless field-vault notes — CLOSED, rationale OVERRIDDEN not satisfied
 
 The migration (`~/second-brain` `6d941634`) backfilled **698** notes — the count had drifted
@@ -1172,6 +1121,21 @@ was independently tripped by the same branch: `/verify`'s mechanical gate is exa
 /usr/bin/grep -rL '^status:' ~/second-brain/nodes/ | grep -c .   # 0
 ```
 
+
+**Deferral text, merged from `## Open` on 2026-08-26.** The ledger carried this item in both sections at once; the convention is one entry that MOVES, so the original deferral now sits with its closure rather than reading as open work.
+
+#### 5. The 681 statusless field-vault notes — CLOSED (rationale OVERRIDDEN, not satisfied)
+
+**What:** `/reduce` will stamp `status` on new notes; 681 existing notes predate the
+stamp and violate the vault's own `required` schema (`insight-node.md:5-11`).
+
+**Why not:** the stamp is forward-only. Backfilling needs a rule for what status a
+pre-existing note should receive, and no such rule exists — inferring one from age or
+link count would assert a quality claim nothing checked.
+
+**Reopens if:** a promotion criterion is agreed that does not require reading the note.
+
+**From:** `2026-08-08-corpus-wide-passes-design.md`
 ### 7. Off-enum vault statuses — CLOSED, **with an inversion worth flagging**
 
 `closed` and `investigating` are gone from the vault; `superseded` became canonical in
@@ -1188,6 +1152,21 @@ opposite direction — the vault's template does not know a value its corpus car
 See also entry 32 and the plugin spec's marker section: the `closed` → `archived` half of this
 remap **deviated from the criterion the migration itself applied**, affecting 11 notes.
 
+
+**Deferral text, merged from `## Open` on 2026-08-26.** The ledger carried this item in both sections at once; the convention is one entry that MOVES, so the original deferral now sits with its closure rather than reading as open work.
+
+#### 7. Off-enum vault statuses — two different questions — CLOSED (with an inversion, see record)
+
+**What:** the field vault carries `closed` (11), `investigating` (1) — in **neither** the
+canonical enum nor its own template enum, so genuine violations. And `superseded` (3) —
+in the vault's enum, absent from canonical, so a **dialect gap** like `draft`.
+
+**Why not:** reconciling the generator with one vault's practice is a separate decision
+with a different owner. Precedent: the divergences 7–9 closure made the same call.
+
+**Reopens if:** the canonical status enum is revisited for any reason.
+
+**From:** `2026-08-08-corpus-wide-passes-design.md`
 ### 9. `check-prose-paths.sh` scope excludes two files that name repo paths — CLOSED
 
 Closed by `fix/post-merge-hardening`. Both `session-orient` files are now in `SCOPE`.
@@ -1200,6 +1179,28 @@ awk '/^SCOPE="/{f=1;next} /^"/{f=0} f&&NF' reference/check-prose-paths.sh \
   | grep -c session-orient    # 2
 ```
 
+
+**Deferral text, merged from `## Open` on 2026-08-26.** The ledger carried this item in both sections at once; the convention is one entry that MOVES, so the original deferral now sits with its closure rather than reading as open work.
+
+#### 9. `check-prose-paths.sh` scope excludes two files that name repo paths — CLOSED
+
+**What:** `hooks/scripts/session-orient.sh` and
+`platforms/claude-code/hooks/session-orient.sh.template` both name repo paths in
+comments and in warning messages a user reads at SessionStart. Neither is in the gate's
+stated 8-file scope.
+
+**Why not:** the gate's scope is a **stated list**, not a discovered one, and that is
+deliberate — a shrinking scope must not read as a clean result. Widening it is a
+deliberate edit, not an oversight to patch.
+
+**Reopens:** whenever someone is editing that gate anyway.
+
+**From:** CLAUDE.md divergence 5
+
+```bash
+awk '/^SCOPE="/{f=1;next} /^"/{f=0} f&&NF' reference/check-prose-paths.sh
+grep -c 'session-orient' reference/check-prose-paths.sh    # 0 — neither is listed
+```
 ### 14. `fence-isolation.test.sh` uses a fixed temp path — CLOSED
 
 Closed by `fix/post-merge-hardening`, using the digit-free unique-path remedy. The entry cited
@@ -1209,6 +1210,47 @@ line 50; the fix is at line 56 and the content differs, so anchor on the phrase.
 /usr/bin/grep -n 'WORK=' reference/test/fence-isolation.test.sh   # unique per-process path
 ```
 
+
+**Deferral text, merged from `## Open` on 2026-08-26.** The ledger carried this item in both sections at once; the convention is one entry that MOVES, so the original deferral now sits with its closure rather than reading as open work.
+
+#### 14. `fence-isolation.test.sh` uses a fixed temp path, so two concurrent runs clobber each other — CLOSED
+
+**What:** `reference/test/fence-isolation.test.sh:50` sets `WORK="/tmp/fence-isolation-gate-$SELF"`.
+`$SELF` is the shell name, not a per-run token, so two runs of the same suite under the same shell
+share one directory. Observed while running the suite in the foreground beside a background sweep:
+the bash run reported `harness: extracted no fences — cannot conclude anything` and the zsh run died
+on `rm: Permission denied`.
+
+**Why not now:** CI cannot hit it — its steps are sequential — and the failure is LOUD rather than a
+false PASS, since the "cannot conclude anything" arm is doing exactly its job. Recorded because a
+local contributor running the suite twice sees a failure with no obvious cause.
+
+**CORRECTED 2026-08-09 — this entry originally said "`mktemp -d` fixes it in one line". It does
+not; it would reintroduce a defect the code already fixed.** The four comment lines above `:50`
+state why the path is pinned: assertion N asks whether a fence emitted digits, `has_digit` (`:701`)
+tests the **whole** captured file, and an `mktemp` path like `/var/folders/f2/9vss9brn…` carries
+digits — so any fence echoing a path under that root reports a defect against correct code. That was
+a measured near-miss false Critical. The entry proposed the remedy without reading the comment
+immediately above the line it cited, which is the same not-reading-the-neighbourhood error the entry
+itself is about.
+
+The real fix keeps the path **digit-free and** makes it unique, since `$SELF` is only `bash`/`zsh`
+(`:42`) and so separates the two CI jobs but not two runs of the same shell:
+
+```bash
+WORK="/tmp/fence-isolation-gate-$SELF-$(printf '%s' "$$" | tr '0-9' 'abcdefghij')"   # 91553 -> jbffd
+```
+
+**Reopens if:** CI ever runs the shells in parallel, or the fixed path is given to any check that
+fails soft instead of loud.
+
+**From:** `2026-08-04-ci-hardening.md` Task 2
+
+```bash
+/usr/bin/grep -n '/tmp/fence-isolation-gate-' reference/test/fence-isolation.test.sh   # line 50
+```
+
+---
 ### 17. `session-orient.sh` counts open notes recursively but their total non-recursively — CLOSED
 
 Closed by `fix/post-merge-hardening`: both `OBS_TOTAL` and `TENS_TOTAL` now use
@@ -1220,3 +1262,28 @@ the two are easily conflated because they name the same variable.
 ```bash
 /usr/bin/grep -n 'OBS_TOTAL=\|TENS_TOTAL=' hooks/scripts/session-orient.sh   # both find -H
 ```
+
+
+**Deferral text, merged from `## Open` on 2026-08-26.** The ledger carried this item in both sections at once; the convention is one entry that MOVES, so the original deferral now sits with its closure rather than reading as open work.
+
+#### 17. `session-orient.sh` counts open notes recursively but their total non-recursively — CLOSED
+
+**What:** `hooks/scripts/session-orient.sh:151` counts open items with `count_notes_by_field`, which
+recurses; `:154`–`:155` compute `OBS_TOTAL`/`TENS_TOTAL` with `ls -1 ops/observations/*.md`, which
+does not. The two are combined in one sentence at `:207` — `"$OBS_COUNT pending observations (of
+$OBS_TOTAL total)"` — so a vault with open items under `ops/observations/archive/` can report a count
+larger than its own total.
+
+**Why not now:** Consistent today only by accident: no archive subdirectory in the field vault holds
+an `open` item. It is a display line that gates nothing — the threshold compares `OBS_COUNT` alone.
+
+**Reopens if:** any vault files an `open` observation or tension in a subdirectory, or `OBS_TOTAL`
+ever gains a second consumer that compares against it.
+
+**From:** `2026-08-05-generator-vault-enforcement-gap.md` Task 1
+
+```bash
+/usr/bin/grep -n 'count_notes_by_field\|OBS_TOTAL=\|TENS_TOTAL=' hooks/scripts/session-orient.sh
+```
+
+---

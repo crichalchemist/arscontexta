@@ -1,0 +1,590 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+
+const {
+  beginCapture,
+  buildAnnotationPayload,
+  describeAlignmentStatus,
+  mapPlaybackTime,
+  mapTimeToFocus,
+  parseBook,
+  parseManualTimeRange,
+  pollAlignment,
+  watchBuild,
+  prepareAlignment,
+  selectManualPassage,
+} = require("../static/reader.js");
+
+const markdown = [
+  "---",
+  "title: River",
+  "---",
+  "# Opening",
+  "",
+  "The quiet river bends east.",
+  "",
+  "A heron waits beside the bank.",
+  "",
+  "## Crossing",
+  "",
+  "Footsteps fade into the reeds.",
+].join("\n");
+
+function anchor(chapter, paragraphIndex, quote, start, end, confidence = 0.96) {
+  const paragraph = chapter === "Opening" && paragraphIndex === 0
+    ? "The quiet river bends east."
+    : "";
+  return {
+    chapter,
+    paragraph_index: paragraphIndex,
+    char_start: paragraph.indexOf(quote),
+    char_end: paragraph.indexOf(quote) + quote.length,
+    quote,
+    transcript: quote,
+    start,
+    end,
+    confidence,
+  };
+}
+
+function sidecar(anchors, unmatched = []) {
+  return {
+    schema_version: 1,
+    text_fingerprint: "a".repeat(64),
+    audio_fingerprint: "b".repeat(64),
+    engine: "whisper.cpp",
+    engine_version: "1.9.6-dev",
+    anchors,
+    unmatched,
+  };
+}
+
+test("parses chapter navigation while preserving exact source paragraphs", () => {
+  const book = parseBook(markdown);
+
+  assert.deepEqual(book.chapters.map(({ title }) => title), [
+    "Opening",
+    "Crossing",
+  ]);
+  assert.equal(book.chapters[0].paragraphs[0].text, "The quiet river bends east.");
+  assert.equal(book.chapters[0].paragraphs[1].text, "A heron waits beside the bank.");
+  assert.equal(book.chapters[0].paragraphs[0].sourceStart, markdown.indexOf("The quiet"));
+});
+
+test("parses H2 sections after frontmatter and gives repeated headings stable unique IDs", () => {
+  const source = [
+    "---",
+    "title: Synthetic title",
+    "draft: true",
+    "---",
+    "## Duplicate Label",
+    "",
+    "A complete **synthetic paragraph** continues",
+    "on its next source line with `inline code` intact.",
+    "",
+    "## Duplicate Label",
+    "",
+    "A distinct paragraph belongs to the second section.",
+    "",
+    "## Gamma Segment",
+    "",
+    "The final source paragraph remains readable.",
+  ].join("\n");
+
+  const firstParse = parseBook(source);
+  const secondParse = parseBook(source);
+
+  assert.deepEqual(firstParse.sections.map(({ title }) => title), [
+    "Duplicate Label",
+    "Duplicate Label",
+    "Gamma Segment",
+  ]);
+  assert.deepEqual(firstParse.sections.map(({ id }) => id), [
+    "section-duplicate-label",
+    "section-duplicate-label-2",
+    "section-gamma-segment",
+  ]);
+  assert.deepEqual(firstParse.sections.map(({ id }) => id), secondParse.sections.map(({ id }) => id));
+  assert.deepEqual(firstParse.sections.map(({ navLabel }) => navLabel), [
+    "Duplicate Label (1)",
+    "Duplicate Label (2)",
+    "Gamma Segment",
+  ]);
+  assert.ok(firstParse.sections.every((section) => section.level === 2));
+  assert.equal(
+    firstParse.sections[0].paragraphs[0].text,
+    "A complete **synthetic paragraph** continues\non its next source line with `inline code` intact.",
+  );
+  assert.equal(
+    firstParse.sections[1].paragraphs[0].text,
+    "A distinct paragraph belongs to the second section.",
+  );
+  assert.equal(
+    firstParse.sections.some((section) => section.paragraphs.some((paragraph) => paragraph.text.includes("title: Synthetic title"))),
+    false,
+  );
+});
+
+test("maps playback to the anchored passage and exposes chapter and audio provenance", () => {
+  const book = parseBook(markdown);
+  const alignment = sidecar([
+    anchor("Opening", 0, "The", 8.2, 8.5),
+    anchor("Opening", 0, "quiet", 8.5, 8.9),
+    anchor("Opening", 0, "river", 8.9, 9.1),
+    anchor("Opening", 0, "bends", 9.3, 9.5),
+    anchor("Opening", 0, "east", 9.5, 9.8),
+  ]);
+
+  const active = mapPlaybackTime({
+    time: 9.2,
+    book,
+    sidecar: alignment,
+    alignmentStatus: "current",
+  });
+
+  assert.equal(active.state, "automatic");
+  assert.equal(active.passage.chapter, "Opening");
+  assert.equal(active.passage.text, "The quiet river bends east.");
+  assert.equal(active.passage.start, 8.2);
+  assert.equal(active.passage.end, 9.8);
+  assert.equal(active.audioPosition, 9.2);
+});
+
+test("maps audio time to the timestamped focus word without a WPM clock", () => {
+  const book = parseBook(markdown);
+  const alignment = sidecar([
+    anchor("Opening", 0, "The", 8.2, 8.5),
+    anchor("Opening", 0, "quiet", 8.5, 8.9),
+    anchor("Opening", 0, "river", 8.9, 9.1),
+    anchor("Opening", 0, "bends", 9.3, 9.5),
+    anchor("Opening", 0, "east", 9.5, 9.8),
+  ]);
+  const prepared = prepareAlignment(book, alignment);
+  const focus = mapTimeToFocus({
+    time: 8.6,
+    book,
+    sidecar: alignment,
+    alignmentStatus: "current",
+    prepared,
+  });
+
+  assert.equal(focus.mode, "automatic");
+  assert.equal(focus.state, "automatic");
+  assert.equal(focus.focus.text, "quiet");
+  assert.equal(focus.focus.start, 8.5);
+  assert.equal(focus.focus.end, 8.9);
+  assert.equal(focus.audioPosition, 8.6);
+});
+
+test("uses visible manual page mode when focus alignment is missing, stale, uncertain, or between anchors", () => {
+  const book = parseBook(markdown);
+  const alignment = sidecar([
+    anchor("Opening", 0, "river", 4, 5, 0.42),
+    anchor("Opening", 0, "bends", 5, 6, 0.95),
+    anchor("Opening", 0, "east", 6, 7, 0.95),
+  ]);
+  const cases = [
+    { time: 4.5, sidecar: null, alignmentStatus: "unavailable", state: "manual" },
+    { time: 4.5, sidecar: alignment, alignmentStatus: "stale", state: "stale" },
+    { time: 4.5, sidecar: alignment, alignmentStatus: "current", state: "uncertain" },
+    {
+      time: 6.5,
+      sidecar: sidecar([
+        anchor("Opening", 0, "river", 6, 6.2),
+        anchor("Opening", 0, "bends", 6.8, 7),
+      ]),
+      alignmentStatus: "current",
+      state: "gap",
+    },
+  ];
+
+  for (const scenario of cases) {
+    const result = mapTimeToFocus({ book, ...scenario });
+    assert.equal(result.state, scenario.state);
+    assert.equal(result.mode, "manual");
+    assert.equal(result.focus, null);
+    assert.match(result.message, /manual|stale|confidence|word/i);
+  }
+});
+
+test("keeps stale and low-confidence alignment visible without treating it as automatic", () => {
+  const book = parseBook(markdown);
+  const lowConfidence = sidecar([
+    anchor("Opening", 0, "river", 4, 5, 0.42),
+    anchor("Opening", 0, "bends", 5, 6, 0.95),
+    anchor("Opening", 0, "east", 6, 7, 0.95),
+  ]);
+
+  const stale = mapPlaybackTime({
+    time: 4.5,
+    book,
+    sidecar: lowConfidence,
+    alignmentStatus: "stale",
+  });
+  const uncertain = mapPlaybackTime({
+    time: 4.5,
+    book,
+    sidecar: lowConfidence,
+    alignmentStatus: "current",
+  });
+
+  assert.equal(stale.state, "stale");
+  assert.equal(stale.passage, null);
+  assert.match(stale.message, /stale/i);
+  assert.equal(uncertain.state, "uncertain");
+  assert.equal(uncertain.passage.text, "The quiet river bends east.");
+  assert.match(uncertain.message, /confidence/i);
+});
+
+test("reports unmatched time spans instead of hiding alignment uncertainty", () => {
+  const result = mapPlaybackTime({
+    time: 30,
+    book: parseBook(markdown),
+    sidecar: sidecar([], [{
+      transcript: "unheard words",
+      start: 29,
+      end: 31,
+      confidence: 0.3,
+      reason: "low-confidence",
+    }]),
+    alignmentStatus: "current",
+  });
+
+  assert.equal(result.state, "unmatched");
+  assert.match(result.message, /unheard words/i);
+});
+
+test("keeps manual capture available without an alignment and rejects mismatched anchors", () => {
+  const book = parseBook(markdown);
+  const manual = mapPlaybackTime({
+    time: 12,
+    book,
+    sidecar: null,
+    alignmentStatus: "unavailable",
+  });
+  const invalid = mapPlaybackTime({
+    time: 9.3,
+    book,
+    sidecar: sidecar([{
+      ...anchor("Opening", 0, "quiet", 9.2, 9.4),
+      char_start: 0,
+    }]),
+    alignmentStatus: "current",
+  });
+
+  assert.equal(manual.state, "manual");
+  assert.equal(invalid.state, "stale");
+  assert.equal(invalid.passage, null);
+});
+
+test("validates Python sidecar character offsets against Unicode source paragraphs", () => {
+  const book = parseBook("# Chapter\n\n🌊 river flows east.\n");
+  const alignment = sidecar([{
+    ...anchor("Chapter", 0, "river", 1, 2),
+    char_start: 2,
+    char_end: 7,
+  }]);
+
+  const active = mapPlaybackTime({
+    time: 1.5,
+    book,
+    sidecar: alignment,
+    alignmentStatus: "current",
+  });
+
+  assert.equal(active.state, "automatic");
+  assert.equal(active.passage.text, "🌊 river flows east.");
+});
+
+test("maps repeated H2 section titles to distinct source paragraphs when anchors disambiguate them", () => {
+  const firstText = "A copper compass points toward distant hills.";
+  const secondText = "A silver compass rests beside quiet water.";
+  const book = parseBook([
+    "## Duplicate Label",
+    "",
+    firstText,
+    "",
+    "## Duplicate Label",
+    "",
+    secondText,
+  ].join("\n"));
+  const makeAnchors = (text, words, start) => words.map((word, index) => {
+    const charStart = text.indexOf(word);
+    return {
+      chapter: "Duplicate Label",
+      paragraph_index: 0,
+      char_start: charStart,
+      char_end: charStart + word.length,
+      quote: word,
+      transcript: word,
+      start: start + index * 0.4,
+      end: start + index * 0.4 + 0.3,
+      confidence: 0.97,
+    };
+  });
+  const alignment = sidecar([
+    ...makeAnchors(firstText, ["copper", "points", "distant"], 1),
+    ...makeAnchors(secondText, ["silver", "rests", "quiet"], 5),
+  ]);
+  const firstPassage = mapPlaybackTime({
+    time: 1.5,
+    book,
+    sidecar: alignment,
+    alignmentStatus: "current",
+  });
+  const secondPassage = mapPlaybackTime({
+    time: 5.5,
+    book,
+    sidecar: alignment,
+    alignmentStatus: "current",
+  });
+
+  assert.equal(firstPassage.state, "automatic");
+  assert.equal(firstPassage.passage.sectionId, "section-duplicate-label");
+  assert.equal(firstPassage.passage.sectionLabel, "Duplicate Label (1)");
+  assert.equal(firstPassage.passage.text, firstText);
+  assert.equal(secondPassage.state, "automatic");
+  assert.equal(secondPassage.passage.sectionId, "section-duplicate-label-2");
+  assert.equal(secondPassage.passage.sectionLabel, "Duplicate Label (2)");
+  assert.equal(secondPassage.passage.text, secondText);
+});
+
+test("manual selection and pause-for-typing retain the exact confirmed passage", () => {
+  const book = parseBook(markdown);
+  const paragraph = book.chapters[0].paragraphs[1];
+  const selected = selectManualPassage({}, paragraph, {
+    start: 44,
+    end: 48.5,
+    confirmed: true,
+  });
+  const capture = beginCapture(selected, 46.25);
+
+  assert.equal(capture.mode, "manual");
+  assert.equal(capture.paused, true);
+  assert.equal(capture.capturePosition, 46.25);
+  assert.equal(capture.passage, selected.passage);
+  assert.equal(capture.passage.text, "A heron waits beside the bank.");
+});
+
+test("automatic capture rejects a stale paragraph selection when playback is in an anchor gap", () => {
+  const book = parseBook(markdown);
+  const alignment = sidecar([
+    anchor("Opening", 0, "river", 6, 6.2),
+    anchor("Opening", 0, "bends", 6.8, 7),
+  ]);
+  const previouslySelected = mapTimeToFocus({
+    time: 6.1,
+    book,
+    sidecar: alignment,
+    alignmentStatus: "current",
+  });
+
+  assert.equal(previouslySelected.state, "automatic");
+  assert.equal(beginCapture(previouslySelected, 6.1).capturePosition, 6.1);
+  assert.throws(() => beginCapture(previouslySelected, 6.5), /confirmed anchor window/i);
+});
+
+test("manual range parsing rejects blank start or end before numeric conversion", () => {
+  assert.throws(() => parseManualTimeRange("", "12"), /start.*required/i);
+  assert.throws(() => parseManualTimeRange("10", ""), /end.*required/i);
+  assert.throws(() => parseManualTimeRange(" ", "12"), /start.*required/i);
+  assert.deepEqual(parseManualTimeRange("10", "12"), { start: 10, end: 12 });
+});
+
+test("annotation payload preserves manual source and audio provenance per thought", () => {
+  const book = parseBook(markdown);
+  const selected = selectManualPassage(
+    {},
+    book.chapters[0].paragraphs[1],
+    { start: 44, end: 48.5, confirmed: true },
+  );
+  const capture = beginCapture(selected, 46.25);
+  const payload = buildAnnotationPayload(capture, {
+    body: "The patience of the heron feels deliberate.",
+    bookPath: "books/River.md",
+    audioPath: "books/River.mp3",
+    sessionId: "session-7",
+    annotationId: "thought-9",
+  });
+
+  assert.deepEqual(payload, {
+    annotation_id: "thought-9",
+    book_ref: "[[River]]",
+    audio_path: "books/River.mp3",
+    session_id: "session-7",
+    body: "The patience of the heron feels deliberate.",
+    chapter: "Opening",
+    quote: "A heron waits beside the bank.",
+    passage_start: 44,
+    passage_end: 48.5,
+    capture_position: 46.25,
+    alignment: "manual",
+    context_before: ["The quiet river bends east."],
+    context_after: [],
+  });
+});
+
+test("annotation payload requires a safe vault-relative audio source path", () => {
+  const paragraph = parseBook(markdown).chapters[0].paragraphs[0];
+  const capture = beginCapture(
+    selectManualPassage({}, paragraph, { start: 10, end: 12, confirmed: true }),
+    11,
+  );
+  const details = {
+    body: "Thought",
+    bookPath: "books/River.md",
+    sessionId: "session-7",
+    annotationId: "thought-11",
+  };
+
+  assert.throws(() => buildAnnotationPayload(capture, details), /audio.*path/i);
+  for (const audioPath of ["/outside.mp3", "../outside.mp3", "C:\\outside.mp3"]) {
+    assert.throws(
+      () => buildAnnotationPayload(capture, { ...details, audioPath }),
+      /audio.*relative|audio.*path/i,
+    );
+  }
+});
+
+test("manual capture rejects an unconfirmed range or a position outside it", () => {
+  const paragraph = parseBook(markdown).chapters[0].paragraphs[0];
+  const unconfirmed = selectManualPassage({}, paragraph);
+
+  assert.throws(() => beginCapture(unconfirmed, 10), /confirm.*time range/i);
+  const selected = selectManualPassage(
+    {},
+    paragraph,
+    { start: 11, end: 13, confirmed: true },
+  );
+  assert.throws(() => beginCapture(selected, 14), /within the confirmed passage range/i);
+  assert.throws(() => buildAnnotationPayload({
+    ...selected,
+    capturePosition: 14,
+  }, {
+    body: "Thought",
+    bookPath: "books/River.md",
+    sessionId: "session-7",
+    annotationId: "thought-10",
+  }), /capture position.*passage range/i);
+});
+
+test("uncertain alignment cannot be captured as if it were confirmed automatic mapping", () => {
+  const passage = parseBook(markdown).chapters[0].paragraphs[0];
+  assert.throws(() => beginCapture({
+    mode: "uncertain",
+    passage: { ...passage, start: 8, end: 10 },
+  }, 9), /uncertain alignment.*manual/i);
+});
+
+test("describeAlignmentStatus reports coverage and enables automatic mode only when current", () => {
+  const view = describeAlignmentStatus({ status: "current", coverage: 0.82 });
+  assert.match(view.label, /82% aligned/);
+  assert.equal(view.automatic, true);
+});
+
+test("describeAlignmentStatus offers the Align action when nothing is built", () => {
+  const view = describeAlignmentStatus({ status: "missing" });
+  assert.equal(view.alignEnabled, true);
+  assert.equal(view.automatic, false);
+  assert.match(view.label, /Align this book/);
+});
+
+test("describeAlignmentStatus blocks a second build while one runs and shows elapsed time", () => {
+  const view = describeAlignmentStatus({ status: "building", elapsed_seconds: 65 });
+  assert.equal(view.alignEnabled, false);
+  assert.match(view.label, /Aligning… 1m 05s/);
+});
+
+test("describeAlignmentStatus shows the failure reason and allows a retry", () => {
+  const view = describeAlignmentStatus({ status: "failed", reason: "boom" });
+  assert.match(view.label, /boom/);
+  assert.equal(view.alignEnabled, true);
+  assert.equal(view.automatic, false);
+});
+
+test("describeAlignmentStatus tells the reader the sources changed when stale", () => {
+  const view = describeAlignmentStatus({ status: "stale" });
+  assert.equal(view.automatic, false);
+  assert.match(view.label, /changed/);
+});
+
+test("pollAlignment keeps polling through building and reports every status", async () => {
+  const sequence = [{ status: "building" }, { status: "building" }, { status: "current" }];
+  const seen = [];
+  let calls = 0;
+  const result = await pollAlignment(
+    async () => sequence[calls++],
+    (s) => seen.push(s.status),
+    async () => {},
+  );
+  assert.equal(result.status, "current");
+  assert.equal(calls, 3);
+  assert.deepEqual(seen, ["building", "building", "current"]);
+});
+
+test("pollAlignment gives up as failed after consecutive lost contact", async () => {
+  let calls = 0;
+  const result = await pollAlignment(
+    async () => { calls += 1; throw new Error("down"); },
+    () => {},
+    async () => {},
+  );
+  assert.equal(calls, 3);
+  assert.deepEqual(result, { status: "failed", reason: "lost contact with the reader server" });
+});
+
+test("pollAlignment stops when cancelled so a page change leaves no orphan poll", async () => {
+  let calls = 0;
+  const result = await pollAlignment(
+    async () => { calls += 1; return { status: "building" }; },
+    () => {},
+    async () => {},
+    2000,
+    3,
+    () => calls >= 2,
+  );
+  assert.equal(calls, 2);
+  assert.equal(result.status, "cancelled");
+});
+
+test("watchBuild resumes a build already running at load and ends in current", async () => {
+  const sequence = [{ status: "building" }, { status: "current", coverage: 0.9 }];
+  const shown = [];
+  const applied = [];
+  let calls = 0;
+  await watchBuild({
+    fetchStatus: async () => sequence[calls++],
+    show: (s) => shown.push(s.status),
+    apply: async (s) => applied.push(s.status),
+    wait: async () => {},
+    cancelled: () => false,
+  });
+  assert.deepEqual(shown, ["building", "current"]);
+  assert.deepEqual(applied, ["current"]);
+});
+
+test("watchBuild surfaces a thrown apply error as failed instead of swallowing it", async () => {
+  const shown = [];
+  await watchBuild({
+    fetchStatus: async () => ({ status: "current" }),
+    show: (s) => shown.push(s),
+    apply: async () => { throw new Error("bad sidecar"); },
+    wait: async () => {},
+    cancelled: () => false,
+  });
+  assert.deepEqual(shown.at(-1), { status: "failed", reason: "bad sidecar" });
+});
+
+test("watchBuild applies nothing once cancelled by a later load", async () => {
+  const applied = [];
+  await watchBuild({
+    fetchStatus: async () => ({ status: "building" }),
+    show: () => {},
+    apply: async (s) => applied.push(s),
+    wait: async () => {},
+    cancelled: () => true,
+  });
+  assert.deepEqual(applied, []);
+});

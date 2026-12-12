@@ -153,7 +153,7 @@ If arscontexta plugin is not loaded, apply the methodology principles documented
 
 ## Feature Blocks
 
-Include each enabled feature's corresponding block from `generators/features/`. Compose them in this canonical order (17 blocks total):
+Include each enabled feature's corresponding block from `generators/features/`. Compose them in this canonical order (18 blocks total):
 
 1. atomic-notes (if granularity = atomic or moderate)
 2. wiki-links (always)
@@ -172,15 +172,17 @@ Include each enabled feature's corresponding block from `generators/features/`. 
 14. self-space (optional — off for research, on for personal assistant)
 15. helper-functions (always)
 16. graph-analysis (always)
+17. audio-reading (only when the user explicitly opts in and paired Markdown text/audio are available)
 
 **Always-included blocks (11):** wiki-links, processing-pipeline, schema, maintenance, self-evolution, methodology-knowledge, session-rhythm, templates, ethical-guardrails, helper-functions, graph-analysis.
 
-**Conditional blocks (6):** atomic-notes (granularity), mocs (navigation depth), semantic-search (qmd opt-in), personality (derivation), multi-domain (multiple domains), self-space (user choice).
+**Conditional blocks (7):** atomic-notes (granularity), mocs (navigation depth), semantic-search (qmd opt-in), personality (derivation), multi-domain (multiple domains), self-space (user choice), audio-reading (explicit user opt-in plus paired text/audio).
 
 **Composition rules:**
 - Block boundaries must be invisible in output — compose as cohesive prose
 - Apply vocabulary transformation to ALL blocks before composition
 - Cross-reference elimination: if a block is excluded, remove/rephrase references to it in remaining blocks
+- If audio-reading is excluded, do not include its block, reader setup instructions, or reader assets; only include `reading-annotation` in the provenance source-type contract when it is enabled
 - If self-space is excluded, references to self/ in other blocks route to ops/ equivalents
 - If semantic-search is excluded, references to "semantic search" become "search your notes"
 - Coherence verification: no orphaned references, consistent vocabulary, consistent personality tone

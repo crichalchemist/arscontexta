@@ -133,7 +133,7 @@ Here's what happens next:
   3. I'll show you what I'm going to build and explain every choice
   4. You approve, and I generate everything
 
-The whole process takes about 5 minutes. You can pick one of the
+The whole process takes about 20 minutes. You can pick one of the
 presets above, or just describe what you need and I'll figure out
 which fits best.
 ```
@@ -556,6 +556,7 @@ engine_version: "1.0.0"
 - [x] session-rhythm -- always included (always)
 - [x] templates -- always included (always)
 - [x] ethical-guardrails -- always included (always)
+[ ] audio-reading -- optional; include only after explicit opt-in and confirmation of paired Markdown text and audio files
 [List all conditional blocks with inclusion/exclusion rationale]
 
 ## Coherence Validation Results
@@ -631,6 +632,8 @@ Step 1: Read generator template for the platform.
 Step 2: Select feature blocks from ${CLAUDE_PLUGIN_ROOT}/generators/features/.
   Always-included blocks (11): wiki-links, processing-pipeline, schema, maintenance, self-evolution, methodology-knowledge, session-rhythm, templates, ethical-guardrails, helper-functions, graph-analysis
   Conditional blocks: based on derived dimensions (see Active Feature Blocks in derivation.md)
+  Ask directly whether the user wants the optional local-only synchronized reader. It is disabled by default; enable only after an explicit yes AND confirmation of at least one paired Markdown reading text and audio file. Record false if either condition is absent or the user declines.
+  When disabled, exclude the audio-reading feature block, every reader-specific setup instruction, and all reader assets.
 
 Step 3: Process blocks SEQUENTIALLY. For each selected block:
   a. Read the block file
@@ -657,6 +660,7 @@ Step 4: Compose in canonical block order:
   15. ethical-guardrails -- Behavioral constraints
   16. helper-functions -- Utility scripts (always included)
   17. graph-analysis -- Graph intelligence and query patterns (always included)
+  18. audio-reading -- Local synchronized reading and annotation capture (only when explicitly enabled with paired text/audio)
 
 Step 5: Cross-reference elimination.
   If a block is excluded, scan remaining blocks for references to excluded concepts and remove or rephrase:
@@ -665,6 +669,7 @@ Step 5: Cross-reference elimination.
   - self-space excluded -> references to self/identity.md route to ops/ equivalents
   - atomic-notes excluded -> simplify atomicity references to general note guidance
   - multi-domain excluded -> remove cross-domain references
+  - audio-reading excluded -> remove reading-specific source types, reader setup, and reader asset references
 
 Step 6: Add required sections that are NOT from feature blocks:
   a. Header with philosophy statement and domain identity
@@ -1048,6 +1053,7 @@ features:
   processing-pipeline: [true | false]
   sleep-processing: [true | false]
   voice-capture: false
+  audio-reading: false  # true only after explicit opt-in and paired text/audio
 
 processing_tier: auto    # auto | 1 | 2 | 3 | 4
 
@@ -1480,6 +1486,101 @@ If any check fails, **report it prominently in the generation output and name `/
 
 ---
 
+##### Optional Synchronized Reader (only when audio-reading is enabled)
+
+Do not create this directory or include reader directions when the user declined the feature or
+does not have paired Markdown text and audio. For an enabled feature, create `ops/reading-reader/`,
+`ops/reading-reader/runtime/`, `ops/reading-reader/runtime/alignments/`, and
+`ops/reading-reader/models/`. Ensure the already-derived `{vocabulary.inbox}` directory exists.
+Copy `__init__.py`, `alignment.py`, `build_jobs.py`, `contracts.py`, `dependencies.py`, `server.py`,
+`session.py`, `sidecar_index.py`, and the complete `static/` directory from
+`${CLAUDE_PLUGIN_ROOT}/generators/reading_reader/` into
+`ops/reading-reader/reader/`; copy the versioned reader package and `manifest.yaml` together, with
+the manifest beside the package. Copy `launch.sh` into `ops/reading-reader/` and substitute the
+actual inbox value from `ops/derivation-manifest.md` for `{vocabulary.inbox}` in it. Keep the
+manifest and versioned reader package together; verify each package module, all static assets, the
+launcher, and the manifest exist after copying. The reader supports Linux and macOS only.
+Automatic alignment supports English audio only (the `base.en` model); a non-English book fails
+the coverage floor.
+
+The launcher must use only `ops/reading-reader/.venv` and fail loudly if `.venv/bin/python` is
+absent; it must never fall back to system Python. Create the isolated environment without pip or
+third-party packages (`python3 -m venv --without-pip ops/reading-reader/.venv`), then run its
+preflight against the actual `PATH` before proposing optional setup. Inspect `command -v python3`
+and `python3 --version`. Use the isolated interpreter for the packaged preflight and PyYAML
+availability, and `python3` from `PATH` for the review-and-queue PyYAML check:
+
+```text
+ops/reading-reader/.venv/bin/python -c 'import sys, importlib.util, importlib.metadata; from pathlib import Path; sys.path.insert(0, "ops/reading-reader"); from reader.dependencies import check_dependencies; print(check_dependencies(model_cache=Path("ops/reading-reader/models"))); print("PyYAML: " + importlib.metadata.version("PyYAML") if importlib.util.find_spec("yaml") else "PyYAML missing: PyYAML>=6.0,<7")'
+
+python3 -c 'import yaml' && echo "PATH python3 imports PyYAML" || echo "PATH python3 cannot import PyYAML"
+```
+
+The preflight reports the resolved `whisper-cli` path and actual version (or the precise missing,
+incompatible, or probe-error reason), manual-mode availability, whether a verified model is present,
+and the model name, provider, URL, license, and expected bytes. Show those exact results and the
+manifest's `PyYAML` review/queue requirement to the user.
+
+`whisper-cli` is bring-your-own: setup never builds or installs `whisper-cli`. When the preflight
+reports it missing or incompatible, show the reason and the install commands for the user to run
+themselves: `brew install whisper.cpp` (Homebrew on macOS or Linux), or build whisper.cpp from its
+upstream source. Whether a packaged build meets the manifest's minimum version is not verified, so
+rerun the preflight afterward and report what it finds. Compatible means an executable at or above
+the manifest's minimum version; compatibility is judged by version alone.
+
+On macOS 13, Homebrew builds whisper.cpp from source and that build can fail. On an Intel Mac, a
+Metal-enabled build crashed in ggml-metal and Homebrew's whisper.cpp build failed on macOS 13, so
+recommend a whisper.cpp build with the Vulkan backend and Metal off. The reader passes no `-ng`; the build chooses the
+backend. Setup only displays these commands and never runs them; the user runs them. The `sudo port`
+line assumes MacPorts:
+
+```text
+sudo port install vulkan-loader vulkan-headers MoltenVK shaderc
+git clone https://github.com/ggml-org/whisper.cpp
+git -C whisper.cpp checkout 1cffd26
+cmake -S whisper.cpp -B whisper.cpp/build -DCMAKE_BUILD_TYPE=Release -DGGML_VULKAN=ON -DGGML_METAL=OFF -DCMAKE_INSTALL_RPATH=@loader_path/../lib
+cmake --build whisper.cpp/build -j
+cmake --install whisper.cpp/build --prefix ~/.local/opt/whisper.cpp-vulkan
+mkdir -p ~/.local/bin
+ln -s ~/.local/opt/whisper.cpp-vulkan/bin/whisper-cli ~/.local/bin/whisper-cli
+```
+
+These commands were verified at whisper.cpp commit 1cffd26 on one Intel Mac. The MacPorts line names
+the packages that build used; it was not itself re-run, because the packages were already installed.
+The `@loader_path` install was also verified running through the symlink. `~/.local/bin` must be on
+`PATH`, because the preflight resolves `whisper-cli` from `PATH`. The spike's stated rationale for
+turning Metal off, not measured, is that ggml loads Metal before Vulkan when both are built. After
+the user installs, rerun the preflight as above.
+
+Ask for explicit approval before installing PyYAML into `.venv`, which `reader.session` needs for
+review and queueing. Install only within `.venv`. Review-and-queue also runs the vault's
+`queue-edit.sh` with `python3` from `PATH`. When the check above shows that interpreter cannot
+import PyYAML, tell the user review-and-queue is unavailable until they install `PyYAML>=6.0,<7`
+for that `python3`; setup does not install it there.
+
+Offer the model download only when the preflight reports `model_path` as `None`, meaning no
+verified model is in `ops/reading-reader/models/`. When `model_path` names a file, the model is
+already verified; do not offer it again. The model download needs its own explicit approval. After
+that approval, download and verify it with the isolated interpreter; it checks the size and SHA-256
+and installs nothing on a mismatch:
+
+```text
+ops/reading-reader/.venv/bin/python -c 'import sys; from pathlib import Path; sys.path.insert(0, "ops/reading-reader"); from reader.dependencies import download_model; print(download_model(Path("ops/reading-reader/models")))'
+```
+
+Store the model only under `ops/reading-reader/models/`. Do nothing for a declined action. Rerun the
+preflight afterward to confirm installed versions and the verified model. If any action fails,
+report its command/action and exact failure; the reader still captures in manual mode but cannot
+build an alignment until it is fixed. Alignment itself starts later, from the reader's "Align this
+book" action.
+
+The reader only reads the selected Markdown and audio paths. Keep books and audio in their
+user-chosen locations, keep alignment sidecars/runtime state/model cache under `ops/reading-reader/`,
+and write annotations directly to `{vocabulary.inbox}`. Preserve the existing queue reservation
+and per-annotation task handoff when the user confirms review and queueing.
+Preserve the executable bit on `launch.sh`; never generate a launcher that installs dependencies
+or downloads model data on startup.
+
 #### Step 11: Hub MOC
 
 **Re-read `ops/derivation.md`** for vocabulary mapping and use case context.
@@ -1636,15 +1737,17 @@ Run all 15 primitive checks against the generated system. Use `${CLAUDE_PLUGIN_R
 13. **task-stack** -- ops/tasks.md exists? Queue file (ops/queue/queue.json) exists with schema_version >= 3 and maintenance_conditions section? **`ops/queue/.locks/` directory exists?** Context file references both in session-orient phase? /{DOMAIN:next} command exists with condition reconciliation?
 
     `ops/queue/.locks/` must be created here, empty. It is the parent for the qmd mutex that
-    `/{DOMAIN:reflect}` and `/{DOMAIN:reweave}` take: `until mkdir "$LOCKDIR" 2>/dev/null; do … done`,
-    bounded at 60 seconds, then exiting 1 with the lock path and how to clear it.
-    That `mkdir` deliberately omits `-p` — creating the lock directory atomically IS the mutex, and
-    `-p` would return 0 when the lock is already held, destroying it. So the *parent* must already
-    exist; the skills create it themselves with `mkdir -p "$(dirname "$LOCKDIR")"`, and creating it
-    here as well is belt-and-braces. Never add `-p` to the lock itself.
+    `/{DOMAIN:reflect}` and `/{DOMAIN:reweave}` take:
+    `until ( set -C; : > "$LOCKDIR" ) 2>/dev/null; do … done`, bounded at 60 seconds, then exiting 1
+    with the lock path and how to clear it. Creating the lock *file* under `set -C` (noclobber) IS
+    the mutex: the shell opens it with `O_EXCL`, so exactly one concurrent run succeeds. Never
+    replace it with `mkdir "$LOCKDIR"`: uutils coreutils, the default `mkdir` on Ubuntu 26.04,
+    returns 0 to both of two racing calls. The *parent* must already exist; the skills create it
+    themselves with `mkdir -p "$(dirname "$LOCKDIR")"`, and creating it here as well is
+    belt-and-braces.
 
-    The bound is what makes a stale lock — one left by a run that died between `mkdir` and its
-    release — recoverable. Unbounded, that lock hung every subsequent run forever with no output.
+    The bound is what makes a stale lock — one left by a run that died between taking the lock and
+    releasing it — recoverable. Unbounded, that lock hung every subsequent run forever with no output.
     Do not "fix" a stale lock by breaking it automatically on an old mtime: mtime is not proof the
     holder is dead, and breaking a live lock reintroduces the corruption the mutex exists to
     prevent. Fail, and tell the user the path.

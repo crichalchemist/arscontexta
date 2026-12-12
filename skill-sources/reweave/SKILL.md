@@ -181,13 +181,14 @@ From the {vocabulary.note}'s Topics footer, identify which {vocabulary.topic_map
 **Tier 2 — bash qmd with lock serialization:** If MCP tools fail or are unavailable:
 ```bash
 LOCKDIR="ops/queue/.locks/qmd.lock"
-# mkdir WITHOUT -p is the mutex: it fails when the directory already exists.
-# `mkdir -p "$LOCKDIR"` would return 0 in that case and destroy mutual exclusion,
-# trading a visible hang for concurrent qmd runs corrupting each other. Only the
-# PARENT is created with -p — setup creates it, upgrade §5f restores it.
+# The mutex is a noclobber create of the lock FILE: under `set -C` the shell opens it
+# with O_EXCL, so exactly one concurrent run succeeds. Not `mkdir`: uutils mkdir
+# (Ubuntu 26.04's default) returns 0 to both of two racing calls, which lets concurrent
+# qmd runs corrupt each other. Only the PARENT is created with -p — setup creates it,
+# upgrade §5f restores it.
 mkdir -p "$(dirname "$LOCKDIR")"
 waited=0
-until mkdir "$LOCKDIR" 2>/dev/null; do
+until ( set -C; : > "$LOCKDIR" ) 2>/dev/null; do
   if [ "$waited" -ge 60 ]; then
     echo "error: could not acquire $LOCKDIR after ${waited}s" >&2
     echo "       if no other run is active, remove it: rm -rf '$LOCKDIR'" >&2
