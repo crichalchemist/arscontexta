@@ -124,6 +124,7 @@ queue_edit() {
 
 # queue_yaml FILE --where k=v [--where k2=v2] --set f=v [--set f2=v2] [--append list=v]
 # queue_yaml FILE --add-task k=v [k2=v2 ...]
+# queue_yaml FILE --add-task-if-absent k=v [k2=v2 ...]
 #
 # Surgical: edits LINES, so every byte outside a changed field is preserved. A load+dump
 # round-trip is NOT acceptable here — measured 2026-08-12 in the field vault on its live
@@ -134,7 +135,7 @@ queue_edit() {
 # write that silently matches zero tasks is the exact failure this library was fixed to end.
 # On success the helper reports the match count on stderr — a write matching more tasks than
 # intended is as much a defect as one matching none, and only the caller knows which number
-# is right.
+# is right. --add-task-if-absent checks ID and content while holding this same lock.
 queue_yaml() {
   local file="$1"
   shift
@@ -166,5 +167,56 @@ queue_yaml() {
     rm -rf "$lockdir"
     return 1
   fi
+  rm -rf "$lockdir"
+}
+
+# queue_add_task FILE --add-task-if-absent k=v [k2=v2 ...]
+#
+# The task's `next_claim_start=reserve` value is allocated from existing issued
+# claim files, queue file references, and pending queue reservations while the
+# shared queue lock is held. Supports both YAML and JSON queues.
+queue_add_task() {
+  local file="$1"
+  shift
+  if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ]; then
+    echo "error: queue-edit: not a readable file: '${file:-<empty>}'" >&2
+    return 1
+  fi
+  local helper lockdir tmp errfile
+  helper="$QUEUE_EDIT_LIB_DIR/queue_edit.py"
+  if [ ! -r "$helper" ]; then
+    echo "error: queue-edit: helper not found at '$helper'" >&2
+    return 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "error: queue-edit: python3 is required for queue task writes" >&2
+    return 1
+  fi
+  case "$(basename "$file")" in
+    queue.json)
+      local sib="$(dirname "$file")/queue.yaml"
+      if [ -e "$sib" ]; then
+        echo "error: queue-edit: '$file' is JSON but a sibling queue exists at '$sib' — refusing to write to the stale JSON copy" >&2
+        return 1
+      fi
+      ;;
+  esac
+  lockdir="$(_queue_lock "$file")" || return 1
+  tmp="${file}.tmp.$$"
+  errfile="${file}.err.$$"
+  if ! python3 "$helper" "$file" "$@" > "$tmp" 2> "$errfile"; then
+    [ ! -s "$errfile" ] || cat "$errfile" >&2
+    rm -f "$tmp" "$errfile"
+    rm -rf "$lockdir"
+    return 1
+  fi
+  if ! mv "$tmp" "$file"; then
+    echo "error: queue-edit: $file could not be moved into place" >&2
+    rm -f "$tmp" "$errfile"
+    rm -rf "$lockdir"
+    return 1
+  fi
+  [ ! -s "$errfile" ] || cat "$errfile" >&2
+  rm -f "$errfile"
   rm -rf "$lockdir"
 }

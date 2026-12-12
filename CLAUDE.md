@@ -95,7 +95,7 @@ c=0; for f in skill-sources/*/SKILL.md; do /usr/bin/grep -q '^model:' "$f" && c=
 ```
 
 **2. Feature blocks → vault CLAUDE.md.** `generators/claude-md.md` is the composition spec;
-`generators/features/*.md` are 17 blocks it selects among based on the derived configuration. The
+`generators/features/*.md` are 18 blocks it selects among based on the derived configuration. The
 generated vault's CLAUDE.md is assembled, not templated — sections are included or omitted per
 enabled feature.
 

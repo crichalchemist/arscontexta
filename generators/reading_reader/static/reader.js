@@ -1,0 +1,1111 @@
+"use strict";
+
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  if (root) root.ReaderLogic = api;
+  if (root && root.document) api.mount(root.document);
+})(typeof globalThis === "object" ? globalThis : this, function () {
+  const CONFIDENCE_THRESHOLD = 0.65;
+  const FINGERPRINT_RE = /^[0-9a-f]{64}$/;
+
+  function headingSlug(title) {
+    const slug = title
+      .normalize("NFKD")
+      .toLowerCase()
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^\p{Letter}\p{Number}]+/gu, "-")
+      .replace(/^-|-$/g, "");
+    return slug || "section";
+  }
+
+  function parseBook(markdown) {
+    if (typeof markdown !== "string") throw new TypeError("Book content must be text.");
+    const lines = markdown.split("\n");
+    const offsets = [];
+    let offset = 0;
+    for (const line of lines) {
+      offsets.push(offset);
+      offset += line.length + 1;
+    }
+
+    let firstLine = 0;
+    if (lines[0] && lines[0].replace(/\r$/, "").trim() === "---") {
+      const closing = lines.findIndex(
+        (line, index) => index > 0 && ["---", "..."].includes(line.replace(/\r$/, "").trim()),
+      );
+      if (closing > 0) firstLine = closing + 1;
+    }
+
+    const sections = [];
+    const slugCounts = new Map();
+    let currentSection = {
+      id: null,
+      title: "Untitled",
+      level: 0,
+      headingStart: null,
+      paragraphs: [],
+      hasHeading: false,
+    };
+    let paragraphLines = [];
+    let paragraphIndex = 0;
+
+    function assignSectionId(section) {
+      if (section.id) return;
+      const slug = headingSlug(section.title);
+      const occurrence = (slugCounts.get(slug) || 0) + 1;
+      slugCounts.set(slug, occurrence);
+      section.id = `section-${slug}${occurrence > 1 ? `-${occurrence}` : ""}`;
+    }
+
+    function flushParagraph() {
+      if (!paragraphLines.length) return;
+      const text = paragraphLines.map(({ text }) => text).join("\n");
+      if (text.trim()) {
+        assignSectionId(currentSection);
+        const paragraph = {
+          chapter: currentSection.title,
+          sectionId: currentSection.id,
+          paragraphIndex,
+          text,
+          sourceStart: paragraphLines[0].sourceStart,
+          contextBefore: [],
+          contextAfter: [],
+        };
+        currentSection.paragraphs.push(paragraph);
+        paragraphIndex += 1;
+      }
+      paragraphLines = [];
+    }
+
+    function flushSection() {
+      flushParagraph();
+      if (currentSection.hasHeading || currentSection.paragraphs.length) {
+        assignSectionId(currentSection);
+        sections.push(currentSection);
+      }
+    }
+
+    for (let index = firstLine; index < lines.length; index += 1) {
+      const rawLine = lines[index];
+      const line = rawLine.replace(/\r$/, "");
+      const heading = /^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
+      if (heading) {
+        flushSection();
+        const title = heading[2].trim();
+        currentSection = {
+          id: null,
+          title,
+          level: heading[1].length,
+          headingStart: offsets[index],
+          paragraphs: [],
+          hasHeading: true,
+        };
+        assignSectionId(currentSection);
+        paragraphIndex = 0;
+      } else if (line.trim()) {
+        paragraphLines.push({ text: line, sourceStart: offsets[index] });
+      } else {
+        flushParagraph();
+      }
+    }
+    flushSection();
+
+    const titleCounts = new Map();
+    for (const section of sections) {
+      titleCounts.set(section.title, (titleCounts.get(section.title) || 0) + 1);
+    }
+    const titleOccurrences = new Map();
+    for (const section of sections) {
+      const occurrence = (titleOccurrences.get(section.title) || 0) + 1;
+      titleOccurrences.set(section.title, occurrence);
+      section.navLabel = titleCounts.get(section.title) > 1
+        ? `${section.title} (${occurrence})`
+        : section.title;
+      for (let index = 0; index < section.paragraphs.length; index += 1) {
+        const paragraph = section.paragraphs[index];
+        paragraph.sectionLabel = section.navLabel;
+        if (index > 0) paragraph.contextBefore.push(section.paragraphs[index - 1].text);
+        if (index + 1 < section.paragraphs.length) {
+          paragraph.contextAfter.push(section.paragraphs[index + 1].text);
+        }
+      }
+    }
+    let sourceOrder = 0;
+    sections.forEach((section, sectionIndex) => {
+      section.index = sectionIndex;
+      section.paragraphs.forEach((paragraph) => {
+        paragraph.sectionIndex = sectionIndex;
+        paragraph.sourceOrder = sourceOrder;
+        sourceOrder += 1;
+      });
+    });
+    return { sections, chapters: sections };
+  }
+
+  function validSidecar(sidecar, book) {
+    if (
+      !sidecar ||
+      sidecar.schema_version !== 1 ||
+      !FINGERPRINT_RE.test(sidecar.text_fingerprint || "") ||
+      !FINGERPRINT_RE.test(sidecar.audio_fingerprint || "") ||
+      typeof sidecar.engine !== "string" ||
+      !sidecar.engine ||
+      typeof sidecar.engine_version !== "string" ||
+      !sidecar.engine_version ||
+      !Array.isArray(sidecar.anchors) ||
+      !Array.isArray(sidecar.unmatched)
+    ) return false;
+    let previousStart = -1;
+    let previousEnd = -1;
+    const anchorsValid = sidecar.anchors.every((anchor) => {
+      const valid =
+        anchor &&
+        typeof anchor.chapter === "string" &&
+        anchor.chapter.trim() &&
+        Number.isInteger(anchor.paragraph_index) &&
+        anchor.paragraph_index >= 0 &&
+        Number.isInteger(anchor.char_start) &&
+        anchor.char_start >= 0 &&
+        Number.isInteger(anchor.char_end) &&
+        anchor.char_end > anchor.char_start &&
+        typeof anchor.quote === "string" &&
+        anchor.quote.trim() &&
+        typeof anchor.transcript === "string" &&
+        anchor.transcript.trim() &&
+        Number.isFinite(anchor.start) &&
+        Number.isFinite(anchor.end) &&
+        anchor.start >= previousStart &&
+        anchor.end >= previousEnd &&
+        anchor.end > anchor.start &&
+        Number.isFinite(anchor.confidence) &&
+        anchor.confidence >= 0 &&
+        anchor.confidence <= 1;
+      if (!valid) return false;
+      previousStart = anchor.start;
+      previousEnd = anchor.end;
+      if (book) {
+        const candidates = findParagraphCandidates(book, anchor.chapter, anchor.paragraph_index);
+        if (!candidates.some((paragraph) => anchorMatchesParagraph(anchor, paragraph))) return false;
+      }
+      return true;
+    });
+    let previousUnmatchedStart = -1;
+    let previousUnmatchedEnd = -1;
+    const unmatchedValid = sidecar.unmatched.every((span) => {
+      const valid =
+        span &&
+        typeof span.transcript === "string" &&
+        span.transcript.trim() &&
+        Number.isFinite(span.start) &&
+        Number.isFinite(span.end) &&
+        span.start >= previousUnmatchedStart &&
+        span.end >= previousUnmatchedEnd &&
+        span.end > span.start &&
+        Number.isFinite(span.confidence) &&
+        span.confidence >= 0 &&
+        span.confidence <= 1 &&
+        typeof span.reason === "string" &&
+        span.reason.trim();
+      if (!valid) return false;
+      previousUnmatchedStart = span.start;
+      previousUnmatchedEnd = span.end;
+      return true;
+    });
+    return anchorsValid && unmatchedValid;
+  }
+
+  function findParagraphCandidates(book, chapterName, paragraphIndex) {
+    return book.sections
+      .filter((section) => section.title === chapterName)
+      .map((section) => section.paragraphs[paragraphIndex])
+      .filter(Boolean);
+  }
+
+  function anchorMatchesParagraph(anchor, paragraph) {
+    const sourceCharacters = Array.from(paragraph.text);
+    return (
+      anchor.char_end <= sourceCharacters.length &&
+      sourceCharacters.slice(anchor.char_start, anchor.char_end).join("") === anchor.quote
+    );
+  }
+
+  function anchorSegments(book, anchors) {
+    const segments = [];
+    let current = [];
+    let currentKey = null;
+    let previousCharacterStart = -1;
+    let previousSourceOrder = -1;
+
+    function finishSegment() {
+      if (!current.length) return;
+      const candidates = findParagraphCandidates(
+        book,
+        current[0].chapter,
+        current[0].paragraph_index,
+      ).filter((paragraph) =>
+        current.every((anchor) => anchorMatchesParagraph(anchor, paragraph)),
+      );
+      const orderedCandidates = candidates.filter(
+        (paragraph) => paragraph.sourceOrder > previousSourceOrder,
+      );
+      const start = Math.min(...current.map((anchor) => anchor.start));
+      const end = Math.max(...current.map((anchor) => anchor.end));
+      const confidence = Math.min(...current.map((anchor) => anchor.confidence));
+      const paragraph = orderedCandidates.length === 1 ? orderedCandidates[0] : null;
+      segments.push({
+        start,
+        end,
+        confidence,
+        paragraph,
+        ambiguous: orderedCandidates.length !== 1,
+        anchors: current,
+      });
+      if (paragraph) previousSourceOrder = paragraph.sourceOrder;
+      current = [];
+    }
+
+    for (const anchor of anchors) {
+      const key = `${anchor.chapter}\u0000${anchor.paragraph_index}`;
+      if (
+        current.length &&
+        (key !== currentKey || anchor.char_start < previousCharacterStart)
+      ) finishSegment();
+      current.push(anchor);
+      currentKey = key;
+      previousCharacterStart = anchor.char_start;
+    }
+    finishSegment();
+    return segments;
+  }
+
+  function prepareAlignment(book, sidecar) {
+    const valid = validSidecar(sidecar, book);
+    return {
+      book,
+      sidecar,
+      valid,
+      segments: valid ? anchorSegments(book, sidecar.anchors) : [],
+      unmatched: valid ? sidecar.unmatched : [],
+    };
+  }
+
+  function findContainingRange(ranges, time) {
+    let low = 0;
+    let high = ranges.length - 1;
+    let candidateIndex = -1;
+    while (low <= high) {
+      const middle = Math.floor((low + high) / 2);
+      if (ranges[middle].start <= time) {
+        candidateIndex = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    if (candidateIndex < 0) return null;
+    const candidate = ranges[candidateIndex];
+    return time <= candidate.end ? candidate : null;
+  }
+
+  function mapPlaybackTime({
+    time,
+    book,
+    sidecar,
+    alignmentStatus,
+    minConfidence = CONFIDENCE_THRESHOLD,
+    prepared,
+  }) {
+    if (!Number.isFinite(time) || time < 0) {
+      return { state: "unmatched", passage: null, message: "Audio position is unavailable." };
+    }
+    if (!sidecar) {
+      return { state: "manual", passage: null, message: "Manual mode: no alignment sidecar loaded." };
+    }
+    if (alignmentStatus !== "current") {
+      return {
+        state: "stale",
+        passage: null,
+        message: alignmentStatus === "stale"
+          ? "Alignment is stale; automatic passage mapping is disabled."
+          : "Alignment could not be verified; automatic passage mapping is disabled.",
+      };
+    }
+    const alignment = prepared && prepared.book === book && prepared.sidecar === sidecar
+      ? prepared
+      : prepareAlignment(book, sidecar);
+    if (!alignment.valid) {
+      return { state: "stale", passage: null, message: "Alignment sidecar is invalid or unverifiable." };
+    }
+
+    const unmatched = findContainingRange(alignment.unmatched, time);
+    if (unmatched) {
+      return {
+        state: "unmatched",
+        passage: null,
+        unmatched,
+        message: `Unmatched audio (“${unmatched.transcript}”): ${unmatched.reason}.`,
+      };
+    }
+
+    const activeGroup = findContainingRange(alignment.segments, time);
+    if (activeGroup) {
+      if (activeGroup.ambiguous || !activeGroup.paragraph) {
+        return {
+          state: "uncertain",
+          passage: null,
+          message: "Repeated section anchors are ambiguous; select a passage manually.",
+        };
+      }
+      const passage = {
+        ...activeGroup.paragraph,
+        start: activeGroup.start,
+        end: activeGroup.end,
+        confidence: activeGroup.confidence,
+      };
+      if (activeGroup.confidence < minConfidence) {
+        return {
+          state: "uncertain",
+          passage,
+          message: `Low-confidence alignment (${Math.round(activeGroup.confidence * 100)}%); confirm manually.`,
+        };
+      }
+      return { state: "automatic", passage, audioPosition: time, message: "Automatic alignment." };
+    }
+    return { state: "unmatched", passage: null, message: "No confirmed passage at this audio position." };
+  }
+
+  function mapTimeToFocus(options) {
+    const { time, book, sidecar, alignmentStatus, minConfidence = CONFIDENCE_THRESHOLD, prepared } = options;
+    const passageResult = mapPlaybackTime({
+      time,
+      book,
+      sidecar,
+      alignmentStatus,
+      minConfidence,
+      prepared,
+    });
+    if (passageResult.state !== "automatic") {
+      return {
+        ...passageResult,
+        mode: "manual",
+        focus: null,
+      };
+    }
+
+    const alignment = prepared && prepared.book === book && prepared.sidecar === sidecar
+      ? prepared
+      : prepareAlignment(book, sidecar);
+    const segment = findContainingRange(alignment.segments, time);
+    const anchor = segment && findContainingRange(segment.anchors, time);
+    if (!anchor || anchor.confidence < minConfidence) {
+      return {
+        state: "gap",
+        mode: "manual",
+        passage: passageResult.passage,
+        focus: null,
+        message: "No confirmed word at this audio position; manual page mode remains available.",
+      };
+    }
+
+    return {
+      state: "automatic",
+      mode: "automatic",
+      passage: passageResult.passage,
+      audioPosition: time,
+      focus: {
+        text: anchor.quote,
+        start: anchor.start,
+        end: anchor.end,
+        confidence: anchor.confidence,
+        chapter: anchor.chapter,
+        sectionId: passageResult.passage.sectionId,
+        paragraphIndex: anchor.paragraph_index,
+        charStart: anchor.char_start,
+        charEnd: anchor.char_end,
+      },
+      message: "Audio-timestamped focus word.",
+    };
+  }
+
+  function selectManualPassage(state, paragraph, timeRange) {
+    if (!paragraph || typeof paragraph.text !== "string") {
+      throw new Error("Select a source paragraph before manual capture.");
+    }
+    const range = timeRange || {};
+    const confirmed =
+      range.confirmed === true &&
+      Number.isFinite(range.start) &&
+      Number.isFinite(range.end) &&
+      range.start >= 0 &&
+      range.end > range.start;
+    return {
+      ...(state || {}),
+      mode: "manual",
+      paused: Boolean(state && state.paused),
+      passage: {
+        ...paragraph,
+        start: confirmed ? range.start : null,
+        end: confirmed ? range.end : null,
+        confidence: null,
+        rangeConfirmed: confirmed,
+      },
+    };
+  }
+
+  function parseManualTimeRange(startValue, endValue) {
+    if (typeof startValue !== "string" || !startValue.trim()) {
+      throw new Error("Manual time range start is required.");
+    }
+    if (typeof endValue !== "string" || !endValue.trim()) {
+      throw new Error("Manual time range end is required.");
+    }
+    const start = Number(startValue);
+    const end = Number(endValue);
+    if (!Number.isFinite(start) || start < 0) {
+      throw new Error("Manual time range start must be a finite non-negative number.");
+    }
+    if (!Number.isFinite(end) || end <= start) {
+      throw new Error("Manual time range end must be greater than its start.");
+    }
+    return { start, end };
+  }
+
+  function safeAudioPath(value) {
+    if (typeof value !== "string" || !value.trim()) {
+      throw new Error("Load an audio path before saving.");
+    }
+    const path = value.trim();
+    const parts = path.split("/");
+    if (
+      path.startsWith("/") ||
+      path.includes("\\") ||
+      path.includes("\0") ||
+      /^[A-Za-z]:/.test(path) ||
+      parts.some((part) => !part || part === "." || part === "..")
+    ) {
+      throw new Error("Audio path must be a safe relative vault path.");
+    }
+    return path;
+  }
+
+  function beginCapture(state, audioPosition) {
+    if (!state || !state.passage) throw new Error("Select a passage before typing a thought.");
+    if (!["automatic", "manual"].includes(state.mode)) {
+      throw new Error("Uncertain alignment must be confirmed with a manual passage and time range.");
+    }
+    if (state.mode === "manual" && !state.passage.rangeConfirmed) {
+      throw new Error("Confirm the manual passage time range before capture.");
+    }
+    if (!Number.isFinite(audioPosition) || audioPosition < 0) {
+      throw new Error("Audio position is unavailable.");
+    }
+    if (state.mode === "automatic") {
+      const anchor = state.focus;
+      if (
+        !anchor ||
+        !Number.isFinite(anchor.start) ||
+        !Number.isFinite(anchor.end) ||
+        audioPosition < anchor.start ||
+        audioPosition > anchor.end
+      ) {
+        throw new Error("Automatic capture requires the current position within a confirmed anchor window.");
+      }
+    }
+    if (audioPosition < state.passage.start || audioPosition > state.passage.end) {
+      throw new Error("Capture position must be within the confirmed passage range.");
+    }
+    return {
+      ...state,
+      paused: true,
+      capturePosition: audioPosition,
+    };
+  }
+
+  function buildAnnotationPayload(capture, details) {
+    if (!capture || !capture.passage) throw new Error("No passage is selected for capture.");
+    const { passage } = capture;
+    const body = details.body;
+    if (typeof body !== "string" || !body.trim()) throw new Error("Thought text is required.");
+    if (capture.mode === "manual" && !passage.rangeConfirmed) {
+      throw new Error("Confirm the manual passage time range before capture.");
+    }
+    if (
+      !Number.isFinite(passage.start) ||
+      !Number.isFinite(passage.end) ||
+      !Number.isFinite(capture.capturePosition) ||
+      capture.capturePosition < passage.start ||
+      capture.capturePosition > passage.end
+    ) throw new Error("Capture position must be within the passage range.");
+
+    const filename = String(details.bookPath || "").split("/").pop() || "";
+    const basename = filename.replace(/\.md$/i, "").trim();
+    if (!basename) throw new Error("Load a Markdown book before saving.");
+    const audioPath = safeAudioPath(details.audioPath);
+    const contextBefore = Array.isArray(passage.contextBefore) ? passage.contextBefore : [];
+    const contextAfter = Array.isArray(passage.contextAfter) ? passage.contextAfter : [];
+    const beforeCount = Math.min(2, contextBefore.length);
+    const afterCount = Math.min(2 - beforeCount, contextAfter.length);
+
+    return {
+      annotation_id: details.annotationId,
+      book_ref: `[[${basename}]]`,
+      audio_path: audioPath,
+      session_id: details.sessionId,
+      body: body.trim(),
+      chapter: passage.chapter,
+      quote: passage.text,
+      passage_start: passage.start,
+      passage_end: passage.end,
+      capture_position: capture.capturePosition,
+      alignment: capture.mode,
+      context_before: contextBefore.slice(-beforeCount),
+      context_after: contextAfter.slice(0, afterCount),
+    };
+  }
+
+  function describeAlignmentStatus(status) {
+    const state = (status && status.status) || "missing";
+    if (state === "current") {
+      const percent = Math.round((Number(status.coverage) || 0) * 100);
+      return { label: `${percent}% aligned`, alignEnabled: false, automatic: true };
+    }
+    if (state === "building") {
+      const total = Math.max(0, Math.floor(Number(status.elapsed_seconds) || 0));
+      const seconds = String(total % 60).padStart(2, "0");
+      return { label: `Aligning… ${Math.floor(total / 60)}m ${seconds}s`, alignEnabled: false, automatic: false };
+    }
+    if (state === "failed") {
+      return { label: `Alignment failed: ${status.reason || "unknown reason"}`, alignEnabled: true, automatic: false };
+    }
+    if (state === "stale") {
+      return {
+        label: "The book or audio changed since this alignment was built. Align this book again.",
+        alignEnabled: true,
+        automatic: false,
+      };
+    }
+    return { label: "Not aligned yet. Align this book to follow the audio automatically.", alignEnabled: true, automatic: false };
+  }
+
+  async function pollAlignment(fetchStatus, onStatus, wait, intervalMs = 2000, maxErrors = 3, cancelled = () => false) {
+    let errors = 0;
+    for (;;) {
+      if (cancelled()) return { status: "cancelled" };
+      let status;
+      try {
+        status = await fetchStatus();
+        errors = 0;
+      } catch {
+        errors += 1;
+        if (errors >= maxErrors) return { status: "failed", reason: "lost contact with the reader server" };
+        await wait(intervalMs);
+        continue;
+      }
+      if (cancelled()) return { status: "cancelled" };
+      onStatus(status);
+      if (status.status !== "building") return status;
+      await wait(intervalMs);
+    }
+  }
+
+  async function watchBuild({ fetchStatus, show, apply, wait, cancelled, intervalMs = 2000, maxErrors = 3 }) {
+    try {
+      const final = await pollAlignment(
+        fetchStatus,
+        (status) => { if (!cancelled()) show(status); },
+        wait,
+        intervalMs,
+        maxErrors,
+        cancelled,
+      );
+      if (cancelled()) return;
+      await apply(final);
+    } catch (error) {
+      if (!cancelled()) show({ status: "failed", reason: error.message });
+    }
+  }
+
+  function mount(document) {
+    const form = document.getElementById("load-form");
+    if (!form) return;
+    const elements = {
+      bookPath: document.getElementById("book-path"),
+      audioPath: document.getElementById("audio-path"),
+      alignButton: document.getElementById("align-book"),
+      alignmentStatus: document.getElementById("alignment-status"),
+      status: document.getElementById("status"),
+      focusDisplay: document.getElementById("focus-display"),
+      focusMode: document.getElementById("focus-mode"),
+      focusWord: document.getElementById("focus-word"),
+      focusCue: document.getElementById("focus-cue"),
+      focalCueToggle: document.getElementById("focal-cue-toggle"),
+      focusMessage: document.getElementById("focus-message"),
+      sectionNav: document.getElementById("section-nav"),
+      paragraphs: document.getElementById("paragraphs"),
+      audio: document.getElementById("audio"),
+      provenance: document.getElementById("provenance"),
+      rangeStart: document.getElementById("range-start"),
+      rangeEnd: document.getElementById("range-end"),
+      confirmRange: document.getElementById("confirm-range"),
+      thought: document.getElementById("thought"),
+      saveThought: document.getElementById("save-thought"),
+      sessionLabel: document.getElementById("session-label"),
+      currentPassage: document.getElementById("current-passage"),
+      mode: document.getElementById("mode"),
+    };
+    let book;
+    let sidecar = null;
+    let preparedAlignment = null;
+    let alignmentStatus = "unavailable";
+    let bookPath = "";
+    let audioPath = "";
+    let token = "";
+    let sessionId = "";
+    let selectedState = null;
+    let captureState = null;
+    let activeSection = 0;
+    let typingStarted = false;
+    let lastFocusResult = {
+      state: "manual",
+      mode: "manual",
+      message: "Load a book and verified alignment to enable audio focus.",
+    };
+
+    const say = (message, kind = "info") => {
+      elements.status.textContent = message;
+      elements.status.dataset.kind = kind;
+    };
+    const request = async (path, options) => {
+      const response = await fetch(path, options);
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.error || `Request failed (${response.status}).`);
+      }
+      return response;
+    };
+    const clear = (node) => node.replaceChildren();
+
+    let alignRun = 0;
+    const alignmentQuery = () => new URLSearchParams({ book: bookPath, audio: audioPath }).toString();
+    const fetchAlignmentStatus = async () => {
+      const response = await request(`/api/alignment/status?${alignmentQuery()}`);
+      return response.json();
+    };
+    const showAlignment = (status) => {
+      const view = describeAlignmentStatus(status);
+      elements.alignmentStatus.textContent = view.label;
+      elements.alignmentStatus.dataset.kind = status.status === "failed" ? "error" : "info";
+      elements.alignButton.disabled = !view.alignEnabled;
+      alignmentStatus = status.status === "current" ? alignmentStatus : status.status;
+    };
+    // Fetches the sidecar only when the server reports it current, then switches to automatic mode.
+    const applyAlignmentStatus = async (status) => {
+      if (status.status !== "current") {
+        sidecar = null;
+        alignmentStatus = status.status;
+        showAlignment(status);
+        return;
+      }
+      const loaded = await (await request(`/api/alignment?${alignmentQuery()}`)).json();
+      if (!validSidecar(loaded, book)) {
+        sidecar = null;
+        alignmentStatus = "stale";
+        showAlignment({ status: "failed", reason: "alignment anchors do not match the source text" });
+        return;
+      }
+      sidecar = loaded;
+      alignmentStatus = "current";
+      showAlignment(status);
+    };
+
+    const followBuild = (run) => watchBuild({
+      fetchStatus: fetchAlignmentStatus,
+      show: showAlignment,
+      apply: async (status) => {
+        await applyAlignmentStatus(status);
+        preparedAlignment = prepareAlignment(book, sidecar);
+        acceptMappedTime();
+      },
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      cancelled: () => run !== alignRun,
+    });
+
+    function renderFocus(result) {
+      lastFocusResult = result;
+      const state = result.mode === "automatic" ? "automatic" : result.state;
+      elements.focusDisplay.dataset.state = state;
+      elements.focusMode.textContent = result.mode === "automatic"
+        ? "Audio-synchronized · automatic"
+        : state === "stale"
+          ? "Unsynchronized · stale alignment"
+          : state === "uncertain"
+            ? "Unsynchronized · uncertain alignment"
+            : state === "unmatched"
+              ? "Unsynchronized · no confirmed passage"
+              : state === "gap"
+                ? "Unsynchronized · no word timestamp"
+                : "Unsynchronized · manual page mode";
+
+      clear(elements.focusWord);
+      clear(elements.focusCue);
+      if (result.mode === "automatic" && result.focus) {
+        const letters = Array.from(result.focus.text);
+        const focalIndex = Math.floor((letters.length - 1) / 2);
+        elements.focusWord.setAttribute("aria-label", result.focus.text);
+        if (elements.focalCueToggle.checked && letters.length > 1) {
+          elements.focusWord.append(
+            document.createTextNode(letters.slice(0, focalIndex).join("")),
+          );
+          const focalLetter = document.createElement("span");
+          focalLetter.className = "focus-letter";
+          focalLetter.textContent = letters[focalIndex];
+          elements.focusWord.append(focalLetter);
+          elements.focusWord.append(
+            document.createTextNode(letters.slice(focalIndex + 1).join("")),
+          );
+          elements.focusCue.textContent = "Focal letter";
+        } else {
+          elements.focusWord.textContent = result.focus.text;
+        }
+        elements.focusMessage.textContent =
+          `${result.passage.sectionLabel || result.passage.chapter} · audio ${result.audioPosition.toFixed(2)}s`;
+        elements.mode.textContent = "Automatic passage mapping · manual selection available";
+        elements.mode.classList.remove("warning");
+      } else {
+        elements.focusWord.textContent = "—";
+        elements.focusWord.setAttribute("aria-label", "No synchronized focus word");
+        elements.focusMessage.textContent =
+          `${result.message} The full page below remains available for reading and manual passage selection.`;
+        const pageMode = state === "stale"
+          ? "Manual page mode · stale alignment"
+          : state === "uncertain"
+            ? "Manual page mode · uncertain alignment"
+            : state === "gap"
+              ? "Manual page mode · no word timestamp"
+              : state === "unmatched"
+                ? "Manual page mode · unmatched audio"
+                : "Manual page mode";
+        elements.mode.textContent = pageMode;
+        elements.mode.classList.toggle(
+          "warning",
+          ["stale", "uncertain", "gap", "unmatched"].includes(state),
+        );
+      }
+    }
+
+    function renderSections() {
+      clear(elements.sectionNav);
+      book.sections.forEach((section, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.id = section.id;
+        button.className = "section-button";
+        button.textContent = section.navLabel;
+        button.setAttribute("aria-current", index === activeSection ? "page" : "false");
+        button.addEventListener("click", () => {
+          activeSection = index;
+          renderSections();
+          renderParagraphs();
+        });
+        elements.sectionNav.append(button);
+      });
+    }
+
+    function describePassage(passage, label) {
+      elements.currentPassage.textContent = passage
+        ? `${label}: ${passage.sectionLabel || passage.chapter} · ${passage.text}`
+        : label;
+    }
+
+    function updateProvenance(state, position) {
+      const audioPosition = Number.isFinite(position) ? `${position.toFixed(2)}s` : "unknown";
+      if (state && state.passage) {
+        const passage = state.passage;
+        const sectionLabel = passage.sectionLabel || passage.chapter;
+        const range = Number.isFinite(passage.start) && Number.isFinite(passage.end)
+          ? `${passage.start.toFixed(2)}–${passage.end.toFixed(2)}s`
+          : "time range unconfirmed";
+        elements.provenance.textContent =
+          `${sectionLabel} · ${range} · audio ${audioPosition} · ${state.mode}`;
+      } else {
+        elements.provenance.textContent =
+          `Audio position ${audioPosition} · ${state ? state.state : "manual"}`;
+      }
+    }
+
+    function renderParagraphs() {
+      clear(elements.paragraphs);
+      const section = book.sections[activeSection];
+      for (const paragraph of section.paragraphs) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "passage";
+        button.textContent = paragraph.text;
+        button.setAttribute("aria-pressed", Boolean(
+          selectedState &&
+          selectedState.passage &&
+          selectedState.passage.chapter === paragraph.chapter &&
+          selectedState.passage.sectionId === paragraph.sectionId &&
+          selectedState.passage.paragraphIndex === paragraph.paragraphIndex,
+        ));
+        button.addEventListener("click", () => {
+          selectedState = selectManualPassage(selectedState, paragraph);
+          captureState = null;
+          elements.rangeStart.value = "";
+          elements.rangeEnd.value = "";
+          renderFocus({
+            mode: "manual",
+            state: "manual",
+            message: "Manual passage selected; audio-word focus is intentionally unsynchronized. Confirm its time range below.",
+          });
+          describePassage(paragraph, "Selected passage");
+          updateProvenance(selectedState, elements.audio.currentTime || 0);
+          renderParagraphs();
+        });
+        elements.paragraphs.append(button);
+      }
+    }
+
+    function acceptMappedTime() {
+      if (!book || !elements.audio) return;
+      if (typingStarted && selectedState && selectedState.mode === "automatic") {
+        renderFocus(mapTimeToFocus({
+          time: elements.audio.currentTime || 0,
+          book,
+          sidecar,
+          alignmentStatus,
+          prepared: preparedAlignment,
+        }));
+        updateProvenance(selectedState, elements.audio.currentTime || 0);
+        return;
+      }
+      const followPlayback = !typingStarted && (!selectedState || selectedState.mode !== "manual");
+      if (!followPlayback) {
+        renderFocus({
+          mode: "manual",
+          state: "manual",
+          message: typingStarted
+            ? "Playback is paused for thought capture; the retained passage remains the capture anchor."
+            : "A manual passage is selected; audio-word focus is intentionally unsynchronized.",
+        });
+        updateProvenance(selectedState, elements.audio.currentTime || 0);
+        return;
+      }
+      const focusResult = mapTimeToFocus({
+        time: elements.audio.currentTime || 0,
+        book,
+        sidecar,
+        alignmentStatus,
+        prepared: preparedAlignment,
+      });
+      renderFocus(focusResult);
+      selectedState = {
+        ...focusResult,
+        mode: focusResult.state === "automatic" ? "automatic" : "manual",
+      };
+      captureState = null;
+      const result = mapPlaybackTime({
+        time: elements.audio.currentTime || 0,
+        book,
+        sidecar,
+        alignmentStatus,
+        prepared: preparedAlignment,
+      });
+      if (result.passage && result.state === "automatic") {
+        const sectionIndex = book.sections.findIndex(
+          (candidate) => candidate.id === result.passage.sectionId,
+        );
+        if (sectionIndex >= 0 && sectionIndex !== activeSection) {
+          activeSection = sectionIndex;
+          renderSections();
+          renderParagraphs();
+        } else {
+          renderParagraphs();
+        }
+        describePassage(result.passage, "Now reading");
+        say("Source fingerprints match; automatic alignment is active.", "info");
+      } else if (result.state === "uncertain") {
+        selectedState = { mode: "uncertain", passage: result.passage, state: result.state };
+        describePassage(result.passage, "Uncertain passage");
+        say(result.message, "warning");
+      } else if (result.state !== "automatic") {
+        if (!selectedState || selectedState.mode !== "manual") selectedState = null;
+        describePassage(null, result.message);
+        if (result.state === "stale" || result.state === "unmatched") {
+          say(result.message, "warning");
+        } else if (result.state === "manual") {
+          say(result.message, "info");
+        }
+      }
+      updateProvenance(selectedState, elements.audio.currentTime || 0);
+    }
+
+    function startTypingCapture() {
+      if (typingStarted) return;
+      elements.audio.pause();
+      typingStarted = true;
+      const currentTime = elements.audio.currentTime || 0;
+      if (!selectedState || selectedState.mode === "uncertain") {
+        captureState = null;
+        say("Playback paused. Select a passage manually and confirm its time range.", "warning");
+        return;
+      }
+      try {
+        captureState = beginCapture(selectedState, currentTime);
+        selectedState = captureState;
+        say("Playback paused; the selected passage and audio position are retained.", "success");
+        updateProvenance(captureState, captureState.capturePosition);
+      } catch (error) {
+        captureState = null;
+        say(`Playback paused. ${error.message}`, "warning");
+      }
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      alignRun += 1;
+      try {
+        bookPath = elements.bookPath.value.trim();
+        audioPath = elements.audioPath.value.trim();
+        if (!bookPath.toLowerCase().endsWith(".md")) throw new Error("Book path must end in .md.");
+        if (!audioPath.toLowerCase().endsWith(".mp3")) throw new Error("Audio path must end in .mp3.");
+        const session = await request("/api/session");
+        token = (await session.json()).token;
+        const response = await request(`/api/book?path=${encodeURIComponent(bookPath)}`);
+        const payload = await response.json();
+        book = parseBook(payload.text);
+        if (!book.sections.length) throw new Error("No Markdown sections were found.");
+        sidecar = null;
+        alignmentStatus = "unavailable";
+        const loadRun = alignRun;
+        let resume = false;
+        elements.alignButton.disabled = true;
+        try {
+          const initial = await fetchAlignmentStatus();
+          await applyAlignmentStatus(initial);
+          resume = initial.status === "building";
+        } catch (error) {
+          showAlignment({ status: "failed", reason: error.message });
+        }
+        preparedAlignment = prepareAlignment(book, sidecar);
+        elements.audio.src = `/api/audio?path=${encodeURIComponent(audioPath)}`;
+        elements.audio.load();
+        activeSection = 0;
+        selectedState = null;
+        captureState = null;
+        typingStarted = false;
+        renderSections();
+        renderParagraphs();
+        acceptMappedTime();
+        if (resume) followBuild(loadRun);
+      } catch (error) {
+        say(error.message, "error");
+      }
+    });
+
+    elements.alignButton.addEventListener("click", async () => {
+      const run = alignRun;
+      elements.alignButton.disabled = true;
+      try {
+        await request("/api/alignment/build", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Reader-Session": token },
+          body: JSON.stringify({ book: bookPath, audio: audioPath }),
+        });
+        await followBuild(run);
+      } catch (error) {
+        if (run !== alignRun) return;
+        showAlignment({ status: "failed", reason: error.message });
+      }
+    });
+
+    elements.audio.addEventListener("timeupdate", acceptMappedTime);
+    elements.audio.addEventListener("seeked", acceptMappedTime);
+    elements.focalCueToggle.addEventListener("change", () => renderFocus(lastFocusResult));
+    elements.thought.addEventListener("focus", startTypingCapture);
+    elements.thought.addEventListener("input", () => {
+      elements.saveThought.disabled = !elements.thought.value.trim() || !captureState;
+    });
+
+    elements.confirmRange.addEventListener("click", () => {
+      if (!selectedState || !selectedState.passage) {
+        say("Select a paragraph before confirming its manual time range.", "warning");
+        return;
+      }
+      try {
+        const { start, end } = parseManualTimeRange(
+          elements.rangeStart.value,
+          elements.rangeEnd.value,
+        );
+        selectedState = selectManualPassage(
+          selectedState,
+          selectedState.passage,
+          { start, end, confirmed: true },
+        );
+        if (typingStarted) {
+          captureState = beginCapture(selectedState, elements.audio.currentTime || 0);
+          selectedState = captureState;
+        }
+        elements.mode.textContent = "Manual passage and time range confirmed.";
+        updateProvenance(selectedState, elements.audio.currentTime || 0);
+        say("Manual passage time range confirmed.", "success");
+        elements.saveThought.disabled = !elements.thought.value.trim() || !captureState;
+      } catch (error) {
+        captureState = null;
+        say(error.message, "warning");
+      }
+    });
+
+    elements.saveThought.addEventListener("click", async () => {
+      try {
+        if (!captureState) throw new Error("Focus the thought field to pause and capture a passage.");
+        const payload = buildAnnotationPayload(captureState, {
+          body: elements.thought.value,
+          bookPath,
+          audioPath,
+          sessionId,
+          annotationId: globalThis.crypto.randomUUID(),
+        });
+        await request("/api/annotations", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Reader-Session": token,
+          },
+          body: JSON.stringify(payload),
+        });
+        elements.thought.value = "";
+        captureState = null;
+        typingStarted = false;
+        elements.thought.blur();
+        elements.saveThought.disabled = true;
+        say("Thought saved as its own annotation record.", "success");
+      } catch (error) {
+        say(error.message, "error");
+      }
+    });
+
+    sessionId = globalThis.crypto.randomUUID();
+    // Review-and-queue groups thoughts by this ID; show it so the user need not
+    // open an annotation's frontmatter to find it.
+    elements.sessionLabel.textContent = `Reading session: ${sessionId}`;
+    say("Enter vault-relative book and audio paths to begin.");
+  }
+
+  return {
+    beginCapture,
+    buildAnnotationPayload,
+    describeAlignmentStatus,
+    mapPlaybackTime,
+    mapTimeToFocus,
+    mount,
+    parseBook,
+    parseManualTimeRange,
+    pollAlignment,
+    prepareAlignment,
+    watchBuild,
+    selectManualPassage,
+    validSidecar,
+  };
+});

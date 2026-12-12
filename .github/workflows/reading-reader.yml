@@ -1,0 +1,48 @@
+name: reading-reader
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  reader:
+    # The synchronized reader is copied into generated vaults on Linux and
+    # macOS (Windows is not supported yet), so its tests run on both. Routine
+    # CI never builds whisper.cpp or downloads model weights: alignment runs
+    # against synthetic transcripts and mocked dependency probes. A real
+    # dependency or model download stays behind the user's explicit approval.
+    runs-on: ${{ matrix.os }}
+    # The suite takes about 15 seconds locally. This bounds a wedged runner at
+    # well under GitHub's 360-minute default, matching checks.yml's reasoning.
+    timeout-minutes: 15
+    strategy:
+      # One failing OS must not cancel the others: each cell is evidence for a
+      # separate platform claim.
+      fail-fast: false
+      matrix:
+        # ubuntu-24.04, not ubuntu-latest: from 26.04 on, setup-python has no
+        # 3.9 build ("version 3.9 ... was not found for Ubuntu 26.04").
+        # Windows is out of scope for now (owner ruling 2026-12-11): review-and-
+        # queue shells out to bash, which on Windows resolves to the WSL stub.
+        os: [ubuntu-24.04, macos-latest]
+        # 3.9 is manifest.yaml's declared minimum and the python3 that stock
+        # macOS ships; 3.x is the newest release.
+        python: ["3.9", "3.x"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # The manifest's declared runtime package for the review-and-queue
+      # command. test_capture_server_loads_without_optional_pyyaml blocks it
+      # explicitly, so installing it here does not hide the no-PyYAML path.
+      - name: Install PyYAML from the reader manifest
+        run: python -m pip install "PyYAML>=6.0,<7"
+      - name: Reader helper tests (Python)
+        run: python -m unittest discover -s generators/reading_reader/tests -p "test_*.py" -v
+      - name: Reader UI tests (Node)
+        run: node --test generators/reading_reader/tests/reader.test.js

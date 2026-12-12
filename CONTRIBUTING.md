@@ -81,9 +81,9 @@ behind exactly this. **Always pass `--repo <you>/arscontexta`.**
 
 ---
 
-## Verification — run all nineteen, expect exactly these results
+## Verification — run all twenty, expect exactly these results
 
-Sixteen run in CI on every push, **most under both bash and zsh**. Three shipped defects were bash/zsh
+Seventeen run in CI on every push, **most under both bash and zsh**. Three shipped defects were bash/zsh
 forks (unquoted word-splitting; `PIPESTATUS` reads empty under zsh); a single-shell run cannot see
 either.
 
@@ -114,19 +114,23 @@ for s in bash zsh; do
   $s reference/test/placeholder-count.test.sh   | tail -1   # expect: passed=40 failed=0
   $s reference/test/hook-config.test.sh         | tail -1   # expect: passed=64 failed=0
   $s reference/test/vocabulary-schema.test.sh   | tail -1   # expect: 12/12
-  $s reference/test/queue-edit.test.sh          | tail -1   # expect: passed=77 failed=0
+  $s reference/test/queue-edit.test.sh          | tail -1   # expect: passed=97 failed=0
   $s reference/test/moc-sync.test.sh            | tail -1   # expect: 88 passed, 0 failed
+  $s reference/test/audio-reading.test.sh       | tail -1   # expect: passed=37 failed=0
 done
 
 ./reference/validate-kernel.sh <your-vault>            # expect: every primitive PASSes
 ```
 
-**`queue-edit.test.sh` is green: 77/77, both shells — all CI steps pass.** It was RED ON PURPOSE for
+**`queue-edit.test.sh` is green: 97/97, both shells — all CI steps pass.** It was RED ON PURPOSE for
 one branch: three of its assertions pinned an open defect before the fix, the only order in which a
-test can be shown to fail for the stated reason. `reference/lib/queue-edit.sh` used to end
-`mv "$tmp" "$file"` unguarded, so a failed rename left the temp on disk, printed nothing, and
-returned the exit status of the following `rm -rf` — 0. The commit step is now guarded: a failed
-rename returns 1, discards its temp, and names the path that could not move.
+test can be shown to fail for the stated reason. It also pins the lock-protected YAML add-if-absent
+path, including retry stability, content collisions, and concurrent writers, plus YAML/JSON task
+reservation allocation and idempotent retries.
+`reference/lib/queue-edit.sh` used to end `mv "$tmp" "$file"` unguarded, so a failed rename left
+the temp on disk, printed nothing, and returned the exit status of the following `rm -rf` — 0. The
+commit step is now guarded: a failed rename returns 1, discards its temp, and names the path that
+could not move.
 
 `validate-kernel.sh` may WARN **only** on primitive 10 (qmd absent) and primitive 8 (self space
 disabled). Any other WARN or FAIL is a regression **in this repo** — but read the message first,
@@ -155,7 +159,7 @@ primitive 2 for the opposite reason: it has no wiki links yet, and the check rep
 notes directory containing none. Neither is this repo failing; both are the validator describing
 the vault it was handed.
 
-**"Green" means all thirty-two CI steps ran and passed** — not that the previously-red step turned.
+**"Green" means all thirty-four CI steps ran and passed** — not that the previously-red step turned.
 Verify per-step; a skipped step is not a passing step:
 
 ```bash
@@ -365,7 +369,7 @@ time. This paragraph read "Branch from `main`" until 2026-08-25 — true through
 from #19 onward, by which point every merged PR had targeted `develop`. The guidance was
 describing a convention the repository had already left.
 
-All thirty-two CI steps must pass. State in the PR what is **not** claimed —
+All thirty-four CI steps must pass. State in the PR what is **not** claimed —
 deferred items belong in the description so a reviewer meets them as decisions, not omissions.
 
 ---
