@@ -114,15 +114,15 @@ for s in bash zsh; do
   $s reference/test/placeholder-count.test.sh   | tail -1   # expect: passed=40 failed=0
   $s reference/test/hook-config.test.sh         | tail -1   # expect: passed=64 failed=0
   $s reference/test/vocabulary-schema.test.sh   | tail -1   # expect: 12/12
-  $s reference/test/queue-edit.test.sh          | tail -1   # expect: passed=97 failed=0
-  $s reference/test/moc-sync.test.sh            | tail -1   # expect: 88 passed, 0 failed
+  $s reference/test/queue-edit.test.sh          | tail -1   # expect: passed=99 failed=0
+  $s reference/test/moc-sync.test.sh            | tail -1   # expect: 91 passed, 0 failed
   $s reference/test/audio-reading.test.sh       | tail -1   # expect: passed=37 failed=0
 done
 
 ./reference/validate-kernel.sh <your-vault>            # expect: every primitive PASSes
 ```
 
-**`queue-edit.test.sh` is green: 97/97, both shells — all CI steps pass.** It was RED ON PURPOSE for
+**`queue-edit.test.sh` is green: 99/99, both shells — all CI steps pass.** It was RED ON PURPOSE for
 one branch: three of its assertions pinned an open defect before the fix, the only order in which a
 test can be shown to fail for the stated reason. It also pins the lock-protected YAML add-if-absent
 path, including retry stability, content collisions, and concurrent writers, plus YAML/JSON task
