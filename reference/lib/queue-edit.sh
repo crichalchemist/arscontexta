@@ -10,7 +10,7 @@
 #    discards the first write — a lost update, not a crash, so nothing at either write site
 #    would ever report it. Concurrent verify/reflect/reweave/reduce orchestrators (fan-out
 #    sessions routinely run several at once) are exactly the shape that triggers this. Locked
-#    the same way reflect/reweave already lock qmd search: bounded mkdir mutex, explicit release
+#    the same way reflect/reweave already lock qmd search: bounded noclobber mutex, explicit release
 #    on every exit path, no auto-break on staleness — see _queue_lock below and
 #    skills/setup/SKILL.md's own ruling against mtime-based auto-break, which applies here too.
 #
@@ -38,11 +38,14 @@ QUEUE_EDIT_LIB_DIR="$(dirname "${BASH_SOURCE[0]:-$0}")"
 _queue_lock() {
   local file="$1" lockdir waited=0
   lockdir="$(dirname "$file")/.locks/queue.lock"
-  # mkdir WITHOUT -p is the mutex, same reasoning as the qmd lock in reflect/reweave: `-p`
-  # would return 0 on an existing directory and destroy mutual exclusion. Only the PARENT
-  # is created with -p.
+  # The mutex is an exclusive create of the lock FILE by the shell itself: under `set -C`
+  # (noclobber) both bash and zsh open with O_EXCL, so exactly one racer succeeds. NOT
+  # `mkdir`: uutils coreutils (Ubuntu 26.04's default mkdir, 0.10.0) returns 0 to BOTH of two
+  # racing `mkdir` calls on one path — measured 464 of 500 — which voided this lock. A
+  # leftover lock DIRECTORY from an older version also refuses the create, so it reads as
+  # held. Only the PARENT is created, with -p.
   mkdir -p "$(dirname "$lockdir")"
-  until mkdir "$lockdir" 2>/dev/null; do
+  until ( set -C; : > "$lockdir" ) 2>/dev/null; do
     if [ "$waited" -ge 60 ]; then
       echo "error: queue-edit: could not acquire $lockdir after ${waited}s" >&2
       echo "       if no other run is active, remove it: rm -rf '$lockdir'" >&2

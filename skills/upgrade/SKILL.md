@@ -800,9 +800,11 @@ decide what every link count and every status count in the vault reports.
 ### 6b. Restore the queue lock directory
 
 `/{DOMAIN:reflect}` and `/{DOMAIN:reweave}` serialize their qmd calls with
-`until mkdir "$LOCKDIR" 2>/dev/null; do … done`, bounded at 60 seconds. The `mkdir` deliberately
-omits `-p`, because creating that directory atomically *is* the mutex — with `-p` it would return 0
-while another run holds the lock. So the **parent** `ops/queue/.locks/` must already exist.
+`until ( set -C; : > "$LOCKDIR" ) 2>/dev/null; do … done`, bounded at 60 seconds. Creating that
+lock file under `set -C` (noclobber) *is* the mutex: the shell opens it with `O_EXCL`. Earlier
+templates used `until mkdir "$LOCKDIR"`, which uutils coreutils (Ubuntu 26.04's default `mkdir`)
+lets two racing runs both pass. The create cannot make a missing directory, so the **parent**
+`ops/queue/.locks/` must already exist.
 
 Vaults generated before this was part of setup do not have it, and the shape of that failure depends
 on which templates their skills were generated from:

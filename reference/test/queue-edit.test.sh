@@ -107,7 +107,7 @@ eq "success: returns 0"                       "0"    "$rc"
 eq "success: the filter's effect is on disk"  "done" "$(jq -r '.tasks[0].status' "$Q")"
 eq "success: is silent on stderr"             ""     "$err"
 eq "success: leaves no temp behind"           ""     "$(temps_in "$F")"
-eq "success: releases the lock"               "no"   "$([ -d "$L" ] && echo yes || echo no)"
+eq "success: releases the lock"               "no"   "$([ -e "$L" ] && echo yes || echo no)"
 
 # --- jq arguments pass through BEFORE the filter -----------------------------
 # The documented calling shape at all eight consumers, and the one the header tells
@@ -193,7 +193,7 @@ err=$( queue_edit '.tasks[' "$Q" 2>&1 >/dev/null ); rc=$?
 eq "bad filter: returns 1"                    "1"   "$rc"
 eq "bad filter: names the file"               "yes" "$(has "queue.json" "$err")"
 eq "bad filter: leaves no temp behind"        ""    "$(temps_in "$F")"
-eq "bad filter: releases the lock"            "no"  "$([ -d "$L" ] && echo yes || echo no)"
+eq "bad filter: releases the lock"            "no"  "$([ -e "$L" ] && echo yes || echo no)"
 # The redirection is into the temp, never the queue file — but a future rewrite that
 # wrote in place would pass every assertion above while truncating the queue.
 eq "bad filter: leaves the queue file byte-identical" "$before" "$(cat "$Q")"
@@ -204,7 +204,7 @@ eq "bad filter: leaves the queue file byte-identical" "$before" "$(cat "$Q")"
 # orchestrator holding it looks like from here.
 F=$(mkfix); Q="$F/ops/queue/queue.json"; L="$F/ops/queue/.locks/queue.lock"
 before=$(cat "$Q")
-mkdir -p "$L"
+mkdir -p "$(dirname "$L")"; : > "$L"
 err=$( sleep() { :; }; queue_edit '.tasks = []' "$Q" 2>&1 >/dev/null ); rc=$?
 eq "locked: returns 1"                        "1"   "$rc"
 eq "locked: names the lock directory"         "yes" "$(has "$L" "$err")"
@@ -212,7 +212,7 @@ eq "locked: prints the manual-removal remedy" "yes" "$(has "rm -rf" "$err")"
 # The library's header rules out mtime-based auto-break. A run that gives up and
 # then deletes the lock anyway would be an auto-break wearing a failure message.
 eq "locked: does NOT break the lock it failed to take" "yes" \
-   "$([ -d "$L" ] && echo yes || echo no)"
+   "$([ -e "$L" ] && echo yes || echo no)"
 eq "locked: leaves the queue file byte-identical" "$before" "$(cat "$Q")"
 eq "locked: leaves no temp behind"            ""    "$(temps_in "$F")"
 
@@ -268,13 +268,24 @@ eq "v2: queue_edit.py ships beside the library" "yes" \
 F=$(mkyfix); Y="$F/ops/queue/queue.yaml"; L="$F/ops/queue/.locks/queue.lock"
 out=$(_queue_lock "$Y" 2>/dev/null); rc=$?
 eq "_queue_lock: returns 0 and echoes the lockdir" "$L" "$out"
-eq "_queue_lock: the lock exists after acquisition" "yes" "$([ -d "$L" ] && echo yes || echo no)"
+eq "_queue_lock: the lock exists after acquisition" "yes" "$([ -e "$L" ] && echo yes || echo no)"
 rm -rf "$L"
-mkdir -p "$L"
+mkdir -p "$(dirname "$L")"; : > "$L"
 err=$( sleep() { :; }; _queue_lock "$Y" 2>&1 >/dev/null ); rc=$?
 eq "_queue_lock contended: returns 1"     "1"   "$rc"
 eq "_queue_lock contended: does NOT break the held lock" "yes" \
-   "$([ -d "$L" ] && echo yes || echo no)"
+   "$([ -e "$L" ] && echo yes || echo no)"
+# uutils mkdir (Ubuntu 26.04's default) returns 0 to both of two racing calls on one
+# path. A lock built on mkdir's return code is then void; this stub reports success for
+# every call the same way, and a held lock must still refuse the second writer.
+err=$( sleep() { :; }; mkdir() { command mkdir -p "$@" 2>/dev/null; return 0; }; _queue_lock "$Y" 2>&1 >/dev/null ); rc=$?
+eq "_queue_lock: a mkdir that always succeeds cannot take a held lock" "1" "$rc"
+rm -rf "$L"
+# A lock DIRECTORY left behind by a pre-noclobber run that died holding it must read as
+# held, not be taken over, so its owner's remedy message still applies.
+mkdir -p "$L"
+err=$( sleep() { :; }; _queue_lock "$Y" 2>&1 >/dev/null ); rc=$?
+eq "_queue_lock: a leftover lock directory reads as held" "1:yes" "$rc:$(has "rm -rf" "$err")"
 rm -rf "$L"
 
 # --- queue_edit refuses a YAML target ----------------------------------------
@@ -297,7 +308,7 @@ eq "queue_yaml set: reports the match count on stderr" "yes" "$(has "1 task(s) u
 diffcount=$( { printf '%s\n' "$before" | diff - "$Y" || true; } | /usr/bin/grep -c '^[<>]' )
 eq "queue_yaml set: exactly one line changed (surgical)" "2" "$diffcount"
 eq "queue_yaml set: the folded scalar is untouched" "yes" "$(has "spans two lines" "$(cat "$Y")")"
-eq "queue_yaml set: releases the lock"    "no"  "$([ -d "$L" ] && echo yes || echo no)"
+eq "queue_yaml set: releases the lock"    "no"  "$([ -e "$L" ] && echo yes || echo no)"
 eq "queue_yaml set: leaves no temp behind" ""   "$(ytemps_in "$F")"
 
 # --- queue_yaml: --where matching nothing is a loud failure ------------------
@@ -308,7 +319,7 @@ err=$( queue_yaml "$Y" --where id=nonesuch --set status=done 2>&1 >/dev/null ); 
 eq "no match: returns 1"                  "1"   "$rc"
 eq "no match: says nothing was written"   "yes" "$(has "nothing written" "$err")"
 eq "no match: leaves the queue byte-identical" "$before" "$(cat "$Y")"
-eq "no match: releases the lock"          "no"  "$([ -d "$L" ] && echo yes || echo no)"
+eq "no match: releases the lock"          "no"  "$([ -e "$L" ] && echo yes || echo no)"
 eq "no match: leaves no temp behind"      ""    "$(ytemps_in "$F")"
 
 # --- queue_yaml: --where is required -----------------------------------------
@@ -392,7 +403,7 @@ queue_add_task "$Y" --add-task-if-absent \
 eq "queue_add_task YAML: next reservation clears pending margin" "0" "$rc"
 eq "queue_add_task YAML: distinct reservation is 52" "yes" \
   "$(has 'next_claim_start: 52' "$(cat "$Y")")"
-eq "queue_add_task YAML: releases the lock" "no" "$([ -d "$L" ] && echo yes || echo no)"
+eq "queue_add_task YAML: releases the lock" "no" "$([ -e "$L" ] && echo yes || echo no)"
 
 F=$(mkfix); Q="$F/ops/queue/queue.json"
 err=$( queue_add_task "$Q" --add-task-if-absent \
@@ -443,11 +454,11 @@ eq "add-if-absent concurrent: one task is appended" "1" \
 # --- queue_yaml: a held lock -------------------------------------------------
 F=$(mkyfix); Y="$F/ops/queue/queue.yaml"; L="$F/ops/queue/.locks/queue.lock"
 before=$(cat "$Y")
-mkdir -p "$L"
+mkdir -p "$(dirname "$L")"; : > "$L"
 err=$( sleep() { :; }; queue_yaml "$Y" --where id=alpha --set status=done 2>&1 >/dev/null ); rc=$?
 eq "queue_yaml locked: returns 1"         "1"   "$rc"
 eq "queue_yaml locked: does NOT break the lock it failed to take" "yes" \
-   "$([ -d "$L" ] && echo yes || echo no)"
+   "$([ -e "$L" ] && echo yes || echo no)"
 eq "queue_yaml locked: leaves the queue byte-identical" "$before" "$(cat "$Y")"
 rm -rf "$L"
 

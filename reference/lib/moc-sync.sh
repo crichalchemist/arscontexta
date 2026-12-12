@@ -271,12 +271,14 @@ GONE
 }
 
 # _moc_lock <file> -> prints the lock dir, rc 0; rc 1 on timeout.
-# mkdir is the atomic primitive. A BOUNDED WAIT THAT FAILS MUST NOT BREAK THE LOCK IT
-# COULD NOT TAKE — an auto-break wearing a failure message is how concurrent writers lose
-# updates. queue-edit.sh's header argues this at length; same contract.
+# The atomic primitive is a noclobber (O_EXCL) create of the lock file, not mkdir: uutils
+# mkdir returns 0 to both of two racers (see _queue_lock in queue-edit.sh). A BOUNDED WAIT
+# THAT FAILS MUST NOT BREAK THE LOCK IT COULD NOT TAKE — an auto-break wearing a failure
+# message is how concurrent writers lose updates. queue-edit.sh's header argues this at
+# length; same contract.
 _moc_lock() {
   local file="$1" lockdir="$1.lock" waited=0
-  while ! mkdir "$lockdir" 2>/dev/null; do
+  while ! ( set -C; : > "$lockdir" ) 2>/dev/null; do
     waited=$((waited + 1))
     if [ "$waited" -ge 60 ]; then
       echo "error: moc-sync: could not acquire lock '$lockdir' within 60s; NOT breaking it" >&2

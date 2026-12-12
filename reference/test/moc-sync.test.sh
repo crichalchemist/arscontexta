@@ -246,6 +246,20 @@ ok "no temp survives beside the target" "0" \
 ok "no lock survives beside the target" "0" \
    "$(find "$FIX" -maxdepth 1 -name 'observations.md.lock' | /usr/bin/grep -c .)"
 
+# --- a held lock refuses the rebuild, even with a mkdir that always succeeds --
+# uutils mkdir (Ubuntu 26.04's default) returns 0 to both of two racing calls on one path,
+# which voided a mkdir-based lock. The stub reports success for every call the
+# same way; the held lock must still refuse, and must survive the refusal.
+cp "$FIX/observations.md" "$FIX/before-lock.txt"
+: > "$FIX/observations.md.lock"
+( sleep() { :; }; mkdir() { command mkdir -p "$@" 2>/dev/null; return 0; }
+  rebuild_status_moc "$FIX/observations.md" "$FIX/observations" "$MOC_MAP_OBSERVATIONS" ) 2>"$ERRF"
+ok "held lock: rebuild returns 1 even when mkdir always succeeds" "1" "$?"
+cmp -s "$FIX/observations.md" "$FIX/before-lock.txt"; ok "held lock: target unchanged" "0" "$?"
+ok "held lock: the lock it failed to take survives" "1" \
+   "$(find "$FIX" -maxdepth 1 -name 'observations.md.lock' | /usr/bin/grep -c .)"
+rm -f "$FIX/observations.md.lock"
+
 # --- report-once must not depend on section names being distinct -----------
 # The report guard fires on the FIRST ITERATION, not on `$sec` matching the first pair's
 # section. A map whose statuses share one section name makes the name compare true on
