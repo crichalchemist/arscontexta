@@ -762,6 +762,9 @@
     let renderedSection = -1;
     let renderedNotes = -1;
     let lastLiveKey = "";
+    // The passage the audio is in, from passage-level mapping: it stays live between
+    // words, and clears when the audio leaves every aligned passage.
+    let livePassage = null;
     let followPausedUntil = 0;
     let scrubbing = false;
     let lastFocusResult = {
@@ -883,7 +886,7 @@
               : state === "unmatched"
                 ? "Not following · no passage here"
                 : state === "waiting"
-                  ? "Waiting for the first spoken word"
+                  ? "Waiting for the narration"
                   : "Not following the audio";
         elements.mode.textContent = pageMode;
         elements.mode.classList.toggle(
@@ -1008,7 +1011,7 @@
         buildEntries(section);
       }
       elements.sectionTitle.textContent = section.navLabel;
-      const live = lastFocusResult.mode === "automatic" ? lastFocusResult.passage : null;
+      const live = livePassage;
       const following = Boolean(live) && !(selectedState && selectedState.mode === "manual");
       elements.paragraphs.dataset.following = String(following);
       const entries = elements.paragraphs.querySelectorAll(".entry");
@@ -1223,6 +1226,7 @@
         alignmentStatus,
         prepared: preparedAlignment,
       });
+      livePassage = result.state === "automatic" ? result.passage : null;
       if (result.passage && result.state === "automatic") {
         const sectionIndex = book.sections.findIndex(
           (candidate) => candidate.id === result.passage.sectionId,
@@ -1238,9 +1242,11 @@
       } else if (result.state === "uncertain") {
         selectedState = { mode: "uncertain", passage: result.passage, state: result.state };
         describePassage(result.passage, "Unsure of this passage");
+        renderParagraphs();
       } else if (result.state !== "automatic") {
         if (!selectedState || selectedState.mode !== "manual") selectedState = null;
         describePassage(null, result.message);
+        renderParagraphs();
       }
       updateProvenance(selectedState, elements.audio.currentTime || 0);
     }
@@ -1280,6 +1286,9 @@
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      const submit = form.querySelector('button[type="submit"]');
+      submit.disabled = true;
+      submit.textContent = "Opening…";
       try {
         const nextBookPath = elements.bookPath.value.trim();
         const nextAudioPath = elements.audioPath.value.trim();
@@ -1311,6 +1320,7 @@
         elements.openBook.setAttribute("aria-expanded", "false");
         renderedSection = -1;
         lastLiveKey = "";
+        livePassage = null;
         loadNotes();
         elements.thought.value = "";
         elements.discardThought.hidden = true;
@@ -1341,6 +1351,9 @@
         if (resume) followBuild(loadRun);
       } catch (error) {
         say(error.message, "error");
+      } finally {
+        submit.disabled = false;
+        submit.textContent = "Open";
       }
     });
 
@@ -1362,7 +1375,23 @@
 
     elements.audio.addEventListener("timeupdate", acceptMappedTime);
     elements.audio.addEventListener("seeked", acceptMappedTime);
-    elements.focalCueToggle.addEventListener("change", () => renderFocus(lastFocusResult));
+    try {
+      const savedCue = globalThis.localStorage.getItem("arscontexta-reader-focal-letter");
+      if (savedCue !== null) elements.focalCueToggle.checked = savedCue === "on";
+    } catch {
+      // Storage refused (private mode): the toggle still works for this page.
+    }
+    elements.focalCueToggle.addEventListener("change", () => {
+      try {
+        globalThis.localStorage.setItem(
+          "arscontexta-reader-focal-letter",
+          elements.focalCueToggle.checked ? "on" : "off",
+        );
+      } catch {
+        // Storage refused: the choice lasts for this page only.
+      }
+      renderFocus(lastFocusResult);
+    });
     elements.sectionSelect.addEventListener("change", () => {
       activeSection = Number(elements.sectionSelect.value);
       renderSections();
@@ -1578,7 +1607,15 @@
       });
     }
 
-    sessionId = globalThis.crypto.randomUUID();
+    try {
+      sessionId = globalThis.sessionStorage.getItem("arscontexta-reader-session");
+      if (!sessionId) {
+        sessionId = globalThis.crypto.randomUUID();
+        globalThis.sessionStorage.setItem("arscontexta-reader-session", sessionId);
+      }
+    } catch {
+      sessionId = globalThis.crypto.randomUUID();
+    }
     // Review-and-queue groups thoughts by this ID; show it so the user need not
     // open an annotation's frontmatter to find it.
     elements.sessionLabel.textContent = `Reading session: ${sessionId}`;

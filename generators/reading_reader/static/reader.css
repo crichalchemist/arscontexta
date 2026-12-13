@@ -716,7 +716,7 @@ body[data-loaded="false"] .colophon {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.25rem 0.75rem;
-  border-bottom: 1px solid var(--rubric);
+  border-bottom: 1px solid var(--rule);
   padding-bottom: 0.25rem;
 }
 
@@ -869,9 +869,31 @@ body[data-loaded="false"] .colophon {
   }
 }
 
+/* F16: the passages are buttons, so a keyboard reader can jump past them. */
+.skip-link {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 10;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+body[data-loaded="false"] .skip-link {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .button,
-  .passage {
+  .passage,
+  .thought {
     transition: none;
   }
 }
