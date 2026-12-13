@@ -428,6 +428,18 @@
     };
   }
 
+  // Playback drives the page unless the user is typing or has picked a passage.
+  function followsPlayback(selectedState, typingStarted) {
+    return !typingStarted && (!selectedState || selectedState.mode !== "manual");
+  }
+
+  // The selection one playback tick leaves behind. A tick with no confirmed passage
+  // selects nothing: marking it "manual" would read as a user's pick and stop
+  // playback from driving the page for good, as at load, before the first word.
+  function playbackSelection(focusResult) {
+    return focusResult.state === "automatic" ? { ...focusResult, mode: "automatic" } : null;
+  }
+
   function selectManualPassage(state, paragraph, timeRange) {
     if (!paragraph || typeof paragraph.text !== "string") {
       throw new Error("Select a source paragraph before manual capture.");
@@ -880,8 +892,7 @@
         updateProvenance(selectedState, elements.audio.currentTime || 0);
         return;
       }
-      const followPlayback = !typingStarted && (!selectedState || selectedState.mode !== "manual");
-      if (!followPlayback) {
+      if (!followsPlayback(selectedState, typingStarted)) {
         renderFocus({
           mode: "manual",
           state: "manual",
@@ -900,10 +911,7 @@
         prepared: preparedAlignment,
       });
       renderFocus(focusResult);
-      selectedState = {
-        ...focusResult,
-        mode: focusResult.state === "automatic" ? "automatic" : "manual",
-      };
+      selectedState = playbackSelection(focusResult);
       captureState = null;
       const result = mapPlaybackTime({
         time: elements.audio.currentTime || 0,
@@ -1097,11 +1105,13 @@
     beginCapture,
     buildAnnotationPayload,
     describeAlignmentStatus,
+    followsPlayback,
     mapPlaybackTime,
     mapTimeToFocus,
     mount,
     parseBook,
     parseManualTimeRange,
+    playbackSelection,
     pollAlignment,
     prepareAlignment,
     watchBuild,

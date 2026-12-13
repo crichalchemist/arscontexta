@@ -7,10 +7,12 @@ const {
   beginCapture,
   buildAnnotationPayload,
   describeAlignmentStatus,
+  followsPlayback,
   mapPlaybackTime,
   mapTimeToFocus,
   parseBook,
   parseManualTimeRange,
+  playbackSelection,
   pollAlignment,
   watchBuild,
   prepareAlignment,
@@ -587,4 +589,31 @@ test("watchBuild applies nothing once cancelled by a later load", async () => {
     cancelled: () => true,
   });
   assert.deepEqual(applied, []);
+});
+
+test("a reader loaded before the first spoken word still follows playback once it starts", () => {
+  const book = parseBook(markdown);
+  const alignment = sidecar([
+    anchor("Opening", 0, "The", 0.05, 0.12),
+    anchor("Opening", 0, "quiet", 0.24, 0.52),
+  ]);
+  const prepared = prepareAlignment(book, alignment);
+  let selected = null;
+  let focus = null;
+  // Load renders time 0.00, in the silence before the first word; playback then reaches 0.30.
+  for (const time of [0, 0.3]) {
+    assert.equal(followsPlayback(selected, false), true, `playback stopped driving the page at ${time}s`);
+    focus = mapTimeToFocus({ time, book, sidecar: alignment, alignmentStatus: "current", prepared });
+    selected = playbackSelection(focus);
+  }
+  assert.equal(focus.mode, "automatic");
+  assert.equal(focus.focus.text, "quiet");
+  assert.equal(selected.mode, "automatic");
+});
+
+test("a passage the user picks still stops playback from moving the page", () => {
+  const book = parseBook(markdown);
+  const picked = selectManualPassage(null, book.sections[0].paragraphs[0]);
+  assert.equal(followsPlayback(picked, false), false);
+  assert.equal(followsPlayback(null, true), false);
 });
