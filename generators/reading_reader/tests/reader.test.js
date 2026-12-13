@@ -210,7 +210,8 @@ test("uses visible manual page mode when focus alignment is missing, stale, unce
     assert.equal(result.state, scenario.state);
     assert.equal(result.mode, "manual");
     assert.equal(result.focus, null);
-    assert.match(result.message, /manual|stale|confidence|word/i);
+    // Whatever stopped the follow, the reader is told in a sentence.
+    assert.match(result.message, /\w.*\.$/);
   }
 });
 
@@ -237,10 +238,12 @@ test("keeps stale and low-confidence alignment visible without treating it as au
 
   assert.equal(stale.state, "stale");
   assert.equal(stale.passage, null);
-  assert.match(stale.message, /stale/i);
+  // A stale alignment names its recovery.
+  assert.match(stale.message, /align this book again/i);
   assert.equal(uncertain.state, "uncertain");
   assert.equal(uncertain.passage.text, "The quiet river bends east.");
-  assert.match(uncertain.message, /confidence/i);
+  // The reader sees how unsure the alignment is, as a figure.
+  assert.match(uncertain.message, /\d+% confident/);
 });
 
 test("reports unmatched time spans instead of hiding alignment uncertainty", () => {
@@ -388,13 +391,13 @@ test("automatic capture rejects a stale paragraph selection when playback is in 
 
   assert.equal(previouslySelected.state, "automatic");
   assert.equal(beginCapture(previouslySelected, 6.1).capturePosition, 6.1);
-  assert.throws(() => beginCapture(previouslySelected, 6.5), /confirmed anchor window/i);
+  assert.throws(() => beginCapture(previouslySelected, 6.5), /moved past that word/i);
 });
 
 test("manual range parsing rejects blank start or end before numeric conversion", () => {
-  assert.throws(() => parseManualTimeRange("", "12"), /start.*required/i);
-  assert.throws(() => parseManualTimeRange("10", ""), /end.*required/i);
-  assert.throws(() => parseManualTimeRange(" ", "12"), /start.*required/i);
+  assert.throws(() => parseManualTimeRange("", "12"), /passage starts/i);
+  assert.throws(() => parseManualTimeRange("10", ""), /passage ends/i);
+  assert.throws(() => parseManualTimeRange(" ", "12"), /passage starts/i);
   assert.deepEqual(parseManualTimeRange("10", "12"), { start: 10, end: 12 });
 });
 
@@ -444,7 +447,7 @@ test("annotation payload requires a safe vault-relative audio source path", () =
     annotationId: "thought-11",
   };
 
-  assert.throws(() => buildAnnotationPayload(capture, details), /audio.*path/i);
+  assert.throws(() => buildAnnotationPayload(capture, details), /audio/i);
   for (const audioPath of ["/outside.mp3", "../outside.mp3", "C:\\outside.mp3"]) {
     assert.throws(
       () => buildAnnotationPayload(capture, { ...details, audioPath }),
@@ -457,13 +460,13 @@ test("manual capture rejects an unconfirmed range or a position outside it", () 
   const paragraph = parseBook(markdown).chapters[0].paragraphs[0];
   const unconfirmed = selectManualPassage({}, paragraph);
 
-  assert.throws(() => beginCapture(unconfirmed, 10), /confirm.*time range/i);
+  assert.throws(() => beginCapture(unconfirmed, 10), /times by hand/i);
   const selected = selectManualPassage(
     {},
     paragraph,
     { start: 11, end: 13, confirmed: true },
   );
-  assert.throws(() => beginCapture(selected, 14), /within the confirmed passage range/i);
+  assert.throws(() => beginCapture(selected, 14), /outside the times set/i);
   assert.throws(() => buildAnnotationPayload({
     ...selected,
     capturePosition: 14,
@@ -480,7 +483,7 @@ test("uncertain alignment cannot be captured as if it were confirmed automatic m
   assert.throws(() => beginCapture({
     mode: "uncertain",
     passage: { ...passage, start: 8, end: 10 },
-  }, 9), /uncertain alignment.*manual/i);
+  }, 9), /unsure.*by hand/i);
 });
 
 test("describeAlignmentStatus reports coverage and enables automatic mode only when current", () => {
@@ -650,7 +653,7 @@ test("a pause a moment after the last screen update still captures the word bein
   const lastTick = playbackSelection(mapTimeToFocus({
     time: 8.6, book, sidecar: alignment, alignmentStatus: "current", prepared: prepareAlignment(book, alignment),
   }));
-  assert.throws(() => beginCapture(lastTick, 8.95), /confirmed anchor window/i);
+  assert.throws(() => beginCapture(lastTick, 8.95), /moved past that word/i);
 
   const capture = beginCapture(pauseAt(8.95, lastTick), 8.95);
   assert.equal(capture.mode, "automatic");
@@ -665,7 +668,7 @@ test("a pause between two words of a confirmed passage still captures that passa
   const capture = beginCapture(selection, 9.2);
   assert.equal(capture.passage.text, "The quiet river bends east.");
   assert.equal(capture.capturePosition, 9.2);
-  assert.throws(() => beginCapture(selection, 12), /within the confirmed passage range/i);
+  assert.throws(() => beginCapture(selection, 12), /outside the times set/i);
 });
 
 test("a pause outside any confirmed passage captures nothing, and a passage the user picked is kept", () => {
@@ -703,4 +706,13 @@ test("before the first spoken word and after the last, the reader is waiting, no
   assert.equal(at(2).passage, null);
   assert.equal(at(12).state, "waiting");
   assert.equal(at(8.6).state, "automatic");
+});
+
+test("hand-entered times accept the clock form the player shows, as well as seconds", () => {
+  assert.deepEqual(parseManualTimeRange("1:02:41", "1:02:47.5"), { start: 3761, end: 3767.5 });
+  assert.deepEqual(parseManualTimeRange("2:05", "125.5"), { start: 125, end: 125.5 });
+  assert.deepEqual(parseManualTimeRange("12", "14"), { start: 12, end: 14 });
+  assert.throws(() => parseManualTimeRange("1:75", "2:00"), /start/i);
+  assert.throws(() => parseManualTimeRange("ten", "12"), /start/i);
+  assert.throws(() => parseManualTimeRange("0:10", "0:10"), /end.*after/i);
 });

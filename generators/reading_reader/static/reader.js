@@ -317,25 +317,25 @@
     prepared,
   }) {
     if (!Number.isFinite(time) || time < 0) {
-      return { state: "unmatched", passage: null, message: "Audio position is unavailable." };
+      return { state: "unmatched", passage: null, message: "The audio position isn't available yet." };
     }
     if (!sidecar) {
-      return { state: "manual", passage: null, message: "Manual mode: no alignment sidecar loaded." };
+      return { state: "manual", passage: null, message: "This book isn't aligned yet, so the page won't follow the audio. Choose Align this book." };
     }
     if (alignmentStatus !== "current") {
       return {
         state: "stale",
         passage: null,
         message: alignmentStatus === "stale"
-          ? "Alignment is stale; automatic passage mapping is disabled."
-          : "Alignment could not be verified; automatic passage mapping is disabled.",
+          ? "The book or audio changed since it was aligned. Align this book again to follow the audio."
+          : "This alignment couldn't be checked against the book. Align this book again to follow the audio.",
       };
     }
     const alignment = prepared && prepared.book === book && prepared.sidecar === sidecar
       ? prepared
       : prepareAlignment(book, sidecar);
     if (!alignment.valid) {
-      return { state: "stale", passage: null, message: "Alignment sidecar is invalid or unverifiable." };
+      return { state: "stale", passage: null, message: "This alignment can't be read. Align this book again to follow the audio." };
     }
 
     const unmatched = findContainingRange(alignment.unmatched, time);
@@ -344,7 +344,7 @@
         state: "unmatched",
         passage: null,
         unmatched,
-        message: `Unmatched audio (“${unmatched.transcript}”): ${unmatched.reason}.`,
+        message: `The narration here (“${unmatched.transcript}”) isn't in the book text.`,
       };
     }
 
@@ -354,7 +354,7 @@
         return {
           state: "uncertain",
           passage: null,
-          message: "Repeated section anchors are ambiguous; select a passage manually.",
+          message: "This passage appears more than once in the book. Pick the one you mean.",
         };
       }
       const passage = {
@@ -367,7 +367,7 @@
         return {
           state: "uncertain",
           passage,
-          message: `Low-confidence alignment (${Math.round(activeGroup.confidence * 100)}%); confirm manually.`,
+          message: `The alignment is unsure of this passage (${Math.round(activeGroup.confidence * 100)}% confident). Pick the one you mean.`,
         };
       }
       return { state: "automatic", passage, audioPosition: time, message: "Automatic alignment." };
@@ -379,9 +379,9 @@
       return { state: "waiting", passage: null, message: "Ready. The page follows from the first spoken word." };
     }
     if (segments.length && time > segments[segments.length - 1].end) {
-      return { state: "waiting", passage: null, message: "Past the last aligned passage." };
+      return { state: "waiting", passage: null, message: "The narration is past the last aligned passage." };
     }
-    return { state: "unmatched", passage: null, message: "No confirmed passage at this audio position." };
+    return { state: "unmatched", passage: null, message: "No passage matches this point in the audio." };
   }
 
   function mapTimeToFocus(options) {
@@ -413,7 +413,7 @@
         mode: "manual",
         passage: passageResult.passage,
         focus: null,
-        message: "No confirmed word at this audio position; manual page mode remains available.",
+        message: "Between words.",
       };
     }
 
@@ -479,7 +479,7 @@
 
   function selectManualPassage(state, paragraph, timeRange) {
     if (!paragraph || typeof paragraph.text !== "string") {
-      throw new Error("Select a source paragraph before manual capture.");
+      throw new Error("Pick a passage in the text first.");
     }
     const range = timeRange || {};
     const confirmed =
@@ -511,27 +511,39 @@
     return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
   }
 
+  // Accepts h:mm:ss, m:ss or plain seconds; returns seconds, or NaN when unreadable.
+  function parseClock(value) {
+    const parts = value.trim().split(":");
+    if (parts.length > 3 || parts.some((part) => !/^\d+(\.\d+)?$/.test(part))) return Number.NaN;
+    const numbers = parts.map(Number);
+    if (numbers.slice(1).some((part) => part >= 60)) return Number.NaN;
+    return numbers.reduce((total, part) => total * 60 + part, 0);
+  }
+
   function parseManualTimeRange(startValue, endValue) {
     if (typeof startValue !== "string" || !startValue.trim()) {
-      throw new Error("Manual time range start is required.");
+      throw new Error("Enter where the passage starts.");
     }
     if (typeof endValue !== "string" || !endValue.trim()) {
-      throw new Error("Manual time range end is required.");
+      throw new Error("Enter where the passage ends.");
     }
-    const start = Number(startValue);
-    const end = Number(endValue);
-    if (!Number.isFinite(start) || start < 0) {
-      throw new Error("Manual time range start must be a finite non-negative number.");
+    const start = parseClock(startValue);
+    const end = parseClock(endValue);
+    if (!Number.isFinite(start)) {
+      throw new Error("Write the start as 1:02:41 or as seconds.");
     }
-    if (!Number.isFinite(end) || end <= start) {
-      throw new Error("Manual time range end must be greater than its start.");
+    if (!Number.isFinite(end)) {
+      throw new Error("Write the end as 1:02:41 or as seconds.");
+    }
+    if (end <= start) {
+      throw new Error("The end must come after the start.");
     }
     return { start, end };
   }
 
   function safeAudioPath(value) {
     if (typeof value !== "string" || !value.trim()) {
-      throw new Error("Load an audio path before saving.");
+      throw new Error("Open the book's audio before saving.");
     }
     const path = value.trim();
     const parts = path.split("/");
@@ -548,15 +560,15 @@
   }
 
   function beginCapture(state, audioPosition) {
-    if (!state || !state.passage) throw new Error("Select a passage before typing a thought.");
+    if (!state || !state.passage) throw new Error("Pick a passage in the text first.");
     if (!["automatic", "manual"].includes(state.mode)) {
-      throw new Error("Uncertain alignment must be confirmed with a manual passage and time range.");
+      throw new Error("The alignment is unsure here. Pick the passage in the text and set its times by hand.");
     }
     if (state.mode === "manual" && !state.passage.rangeConfirmed) {
-      throw new Error("Confirm the manual passage time range before capture.");
+      throw new Error("Set this passage's times by hand before writing.");
     }
     if (!Number.isFinite(audioPosition) || audioPosition < 0) {
-      throw new Error("Audio position is unavailable.");
+      throw new Error("The audio position isn't available yet.");
     }
     // A word anchor must still hold at the capture position. A passage-level anchor (no
     // word, between words of a confirmed passage) is bounded by the passage range below.
@@ -569,11 +581,11 @@
         audioPosition < anchor.start ||
         audioPosition > anchor.end
       ) {
-        throw new Error("Automatic capture requires the current position within a confirmed anchor window.");
+        throw new Error("The audio has moved past that word. Pick the passage in the text.");
       }
     }
     if (audioPosition < state.passage.start || audioPosition > state.passage.end) {
-      throw new Error("Capture position must be within the confirmed passage range.");
+      throw new Error("The audio is outside the times set for this passage. Check them, or pause inside them.");
     }
     return {
       ...state,
@@ -583,10 +595,10 @@
   }
 
   function buildAnnotationPayload(capture, details) {
-    if (!capture || !capture.passage) throw new Error("No passage is selected for capture.");
+    if (!capture || !capture.passage) throw new Error("Pick a passage in the text first.");
     const { passage } = capture;
     const body = details.body;
-    if (typeof body !== "string" || !body.trim()) throw new Error("Thought text is required.");
+    if (typeof body !== "string" || !body.trim()) throw new Error("Write a thought before saving.");
     if (capture.mode === "manual" && !passage.rangeConfirmed) {
       throw new Error("Confirm the manual passage time range before capture.");
     }
@@ -600,7 +612,7 @@
 
     const filename = String(details.bookPath || "").split("/").pop() || "";
     const basename = filename.replace(/\.md$/i, "").trim();
-    if (!basename) throw new Error("Load a Markdown book before saving.");
+    if (!basename) throw new Error("Open a book before saving.");
     const audioPath = safeAudioPath(details.audioPath);
     const contextBefore = Array.isArray(passage.contextBefore) ? passage.contextBefore : [];
     const contextAfter = Array.isArray(passage.contextAfter) ? passage.contextAfter : [];
@@ -755,7 +767,7 @@
     let lastFocusResult = {
       state: "manual",
       mode: "manual",
-      message: "Load a book and verified alignment to enable audio focus.",
+      message: "Open a book to begin.",
     };
 
     const say = (message, kind = "info") => {
@@ -826,18 +838,12 @@
       const state = result.mode === "automatic" ? "automatic" : result.state;
       elements.focusDisplay.dataset.state = state;
       elements.focusMode.textContent = result.mode === "automatic"
-        ? "Audio-synchronized · automatic"
-        : state === "stale"
-          ? "Unsynchronized · stale alignment"
-          : state === "uncertain"
-            ? "Unsynchronized · uncertain alignment"
-            : state === "unmatched"
-              ? "Unsynchronized · no confirmed passage"
-              : state === "gap"
-                ? "Unsynchronized · no word timestamp"
-                : state === "waiting"
-                  ? "Waiting for narration"
-                  : "Unsynchronized · manual page mode";
+        ? "Following the audio"
+        : state === "waiting"
+          ? "Waiting for the narration"
+          : state === "gap"
+            ? "Between words"
+            : "Not following the audio";
 
       clear(elements.focusWord);
       clear(elements.focusCue);
@@ -861,28 +867,28 @@
           elements.focusWord.textContent = result.focus.text;
         }
         elements.focusMessage.textContent =
-          `${result.passage.sectionLabel || result.passage.chapter} · audio ${result.audioPosition.toFixed(2)}s`;
-        elements.mode.textContent = "Automatic passage mapping · manual selection available";
+          `${result.passage.sectionLabel || result.passage.chapter} · ${formatClock(result.audioPosition)}`;
+        elements.mode.textContent = "Following the audio";
         elements.mode.classList.remove("warning");
       } else {
         elements.focusWord.textContent = "—";
         elements.focusWord.setAttribute("aria-label", "No synchronized focus word");
         elements.focusMessage.textContent = result.message;
         const pageMode = state === "stale"
-          ? "Manual page mode · stale alignment"
+          ? "Not following · alignment out of date"
           : state === "uncertain"
-            ? "Manual page mode · uncertain alignment"
+            ? "Not following · alignment unsure here"
             : state === "gap"
-              ? "Manual page mode · no word timestamp"
+              ? "Following the audio · between words"
               : state === "unmatched"
-                ? "Manual page mode · unmatched audio"
+                ? "Not following · no passage here"
                 : state === "waiting"
                   ? "Waiting for the first spoken word"
-                  : "Manual page mode";
+                  : "Not following the audio";
         elements.mode.textContent = pageMode;
         elements.mode.classList.toggle(
           "warning",
-          ["stale", "uncertain", "gap", "unmatched"].includes(state),
+          ["stale", "uncertain"].includes(state),
         );
       }
     }
@@ -920,18 +926,17 @@
     }
 
     function updateProvenance(state, position) {
-      const audioPosition = Number.isFinite(position) ? `${position.toFixed(2)}s` : "unknown";
+      const at = Number.isFinite(position) ? `at ${formatClock(position)}` : "audio position unknown";
       if (state && state.passage) {
         const passage = state.passage;
         const sectionLabel = passage.sectionLabel || passage.chapter;
         const range = Number.isFinite(passage.start) && Number.isFinite(passage.end)
-          ? `${passage.start.toFixed(2)}–${passage.end.toFixed(2)}s`
-          : "time range unconfirmed";
-        elements.provenance.textContent =
-          `${sectionLabel} · ${range} · audio ${audioPosition} · ${state.mode}`;
+          ? `${formatClock(passage.start)}–${formatClock(passage.end)}`
+          : "times not set";
+        const how = state.mode === "manual" ? " · picked by hand" : state.mode === "uncertain" ? " · unsure" : "";
+        elements.provenance.textContent = `${sectionLabel} · ${range} · ${at}${how}`;
       } else {
-        elements.provenance.textContent =
-          `Audio position ${audioPosition} · ${state ? state.state : "manual"}`;
+        elements.provenance.textContent = `No passage · ${at}`;
       }
     }
 
@@ -955,7 +960,7 @@
       renderFocus({
         mode: "manual",
         state: "manual",
-        message: "Manual passage selected; audio-word focus is intentionally unsynchronized. Confirm its time range below.",
+        message: "You picked this passage, so the page has stopped following the audio.",
       });
       describePassage(paragraph, "Selected passage");
       updateProvenance(selectedState, elements.audio.currentTime || 0);
@@ -1195,8 +1200,8 @@
           mode: "manual",
           state: "manual",
           message: typingStarted
-            ? "Playback is paused for thought capture; the retained passage remains the capture anchor."
-            : "A manual passage is selected; audio-word focus is intentionally unsynchronized.",
+            ? "Paused while you write. Your thought will be pinned to the passage below."
+            : "You picked a passage, so the page isn't following the audio. Press Escape or choose Follow audio to return.",
         });
         updateProvenance(selectedState, elements.audio.currentTime || 0);
         return;
@@ -1230,19 +1235,12 @@
           renderParagraphs();
         }
         describePassage(result.passage, "Now reading");
-        say("Source fingerprints match; automatic alignment is active.", "info");
       } else if (result.state === "uncertain") {
         selectedState = { mode: "uncertain", passage: result.passage, state: result.state };
-        describePassage(result.passage, "Uncertain passage");
-        say(result.message, "warning");
+        describePassage(result.passage, "Unsure of this passage");
       } else if (result.state !== "automatic") {
         if (!selectedState || selectedState.mode !== "manual") selectedState = null;
         describePassage(null, result.message);
-        if (result.state === "stale" || result.state === "unmatched") {
-          say(result.message, "warning");
-        } else if (result.state === "manual") {
-          say(result.message, "info");
-        }
       }
       updateProvenance(selectedState, elements.audio.currentTime || 0);
     }
@@ -1266,17 +1264,17 @@
       }
       if (!selectedState || selectedState.mode === "uncertain") {
         captureState = null;
-        note("Playback paused. Select a passage manually and confirm its time range.", "warning");
+        note("Paused. No passage matches this point: pick one in the text, then set its times by hand.", "warning");
         return;
       }
       try {
         captureState = beginCapture(selectedState, currentTime);
         selectedState = captureState;
-        note("Playback paused; the selected passage and audio position are retained.", "success");
+        note("Paused while you write.", "success");
         updateProvenance(captureState, captureState.capturePosition);
       } catch (error) {
         captureState = null;
-        note(`Playback paused. ${error.message}`, "warning");
+        note(`Paused. ${error.message}`, "warning");
       }
     }
 
@@ -1285,12 +1283,17 @@
       try {
         const nextBookPath = elements.bookPath.value.trim();
         const nextAudioPath = elements.audioPath.value.trim();
-        if (!nextBookPath.toLowerCase().endsWith(".md")) throw new Error("Book path must end in .md.");
-        if (!nextAudioPath.toLowerCase().endsWith(".mp3")) throw new Error("Audio path must end in .mp3.");
+        if (!nextBookPath.toLowerCase().endsWith(".md")) throw new Error("The book path must end in .md.");
+        if (!nextAudioPath.toLowerCase().endsWith(".mp3")) throw new Error("The audio path must end in .mp3.");
         const session = await request("/api/session");
         token = (await session.json()).token;
-        const response = await request(`/api/book?path=${encodeURIComponent(nextBookPath)}`);
-        const payload = await response.json();
+        let payload;
+        try {
+          const response = await request(`/api/book?path=${encodeURIComponent(nextBookPath)}`);
+          payload = await response.json();
+        } catch (error) {
+          throw new Error(`Couldn't open ${nextBookPath} (${error.message}). Check the path is relative to your vault.`);
+        }
         const nextBook = parseBook(payload.text);
         if (!nextBook.sections.length) throw new Error("No Markdown sections were found.");
         // Commit only now: a failed load leaves the open book, its paths and any running
@@ -1303,6 +1306,7 @@
         elements.bookTitle.textContent = bookName;
         document.title = `${bookName} · Synchronized Reader`;
         document.body.dataset.loaded = "true";
+        say("");
         form.dataset.collapsed = "true";
         elements.openBook.setAttribute("aria-expanded", "false");
         renderedSection = -1;
@@ -1375,7 +1379,7 @@
       if (event.key !== "Escape" || !book) return;
       if (typingStarted) {
         if (elements.thought.value.trim()) {
-          note("Your thought is kept. Use Discard and resume to drop it.", "info");
+          note("Your thought is kept. Choose Discard and resume to drop it.", "info");
         } else {
           discardThought();
         }
@@ -1394,7 +1398,7 @@
 
     elements.confirmRange.addEventListener("click", () => {
       if (!selectedState || !selectedState.passage) {
-        note("Select a paragraph before confirming its manual time range.", "warning");
+        note("Pick a passage in the text first, then set its times.", "warning");
         return;
       }
       try {
@@ -1411,9 +1415,9 @@
           captureState = beginCapture(selectedState, elements.audio.currentTime || 0);
           selectedState = captureState;
         }
-        elements.mode.textContent = "Manual passage and time range confirmed.";
+        elements.mode.textContent = "Picked by hand · times set";
         updateProvenance(selectedState, elements.audio.currentTime || 0);
-        note("Manual passage time range confirmed.", "success");
+        note("Times set. Write your thought now.", "success");
         elements.saveThought.disabled = !elements.thought.value.trim() || !captureState;
       } catch (error) {
         captureState = null;
@@ -1423,7 +1427,7 @@
 
     elements.saveThought.addEventListener("click", async () => {
       try {
-        if (!captureState) throw new Error("Focus the thought field to pause and capture a passage.");
+        if (!captureState) throw new Error("Click in the thought box first; that pauses the audio and pins the passage.");
         const payload = buildAnnotationPayload(captureState, {
           body: elements.thought.value,
           bookPath,
@@ -1452,8 +1456,8 @@
         elements.thought.blur();
         releaseCapture(resume);
         note(resume
-          ? "Thought saved as its own annotation record; playback resumed."
-          : "Thought saved as its own annotation record.", "success");
+          ? "Thought saved. Playing again."
+          : "Thought saved.", "success");
       } catch (error) {
         note(error.message, "error");
       }
@@ -1578,7 +1582,7 @@
     // Review-and-queue groups thoughts by this ID; show it so the user need not
     // open an annotation's frontmatter to find it.
     elements.sessionLabel.textContent = `Reading session: ${sessionId}`;
-    say("Enter vault-relative book and audio paths to begin.");
+    say("Enter the book and audio paths, relative to your vault.");
   }
 
   return {

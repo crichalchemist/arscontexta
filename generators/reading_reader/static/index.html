@@ -37,7 +37,7 @@
     </form>
 
     <p id="status" class="status" role="status" aria-live="polite">
-      Enter vault-relative book and audio paths to begin.
+      Enter the book and audio paths, relative to your vault.
     </p>
 
     <section class="focus" aria-labelledby="focus-heading">
@@ -52,7 +52,7 @@
       </div>
     </section>
 
-    <main class="reading" aria-label="Full book context and manual passage selection">
+    <main class="reading" aria-label="Book text">
       <nav class="sections" aria-label="Sections" id="section-nav"></nav>
       <article class="pane">
         <label class="section-pick">
@@ -60,11 +60,11 @@
           <select id="section-select"></select>
         </label>
         <div class="pane-head">
-          <h2 id="section-title" class="section-title">Full book context</h2>
-          <p id="mode" class="mode-label">Manual page mode</p>
+          <h2 id="section-title" class="section-title">Book text</h2>
+          <p id="mode" class="mode-label">Not following the audio</p>
           <button id="follow-audio" class="button" type="button" hidden>Follow audio</button>
         </div>
-        <p id="current-passage" class="current-passage">Load a book to show its passages.</p>
+        <p id="current-passage" class="visually-hidden">Open a book to show its passages.</p>
         <div id="paragraphs" class="passages">
           <svg id="rules" class="rules" aria-hidden="true" focusable="false"></svg>
         </div>
@@ -95,31 +95,31 @@
       <div class="slip" role="group" aria-labelledby="capture-heading">
         <div class="slip-head">
           <h2 id="capture-heading" class="slip-title">Capture a thought</h2>
-          <p id="provenance" class="call-mark">Chapter and audio provenance will appear here.</p>
+          <p id="provenance" class="call-mark">No passage yet</p>
         </div>
 
         <details id="manual-range" class="manual-range">
-          <summary>Manual time range</summary>
-          <p class="manual-note">Select a passage, then confirm its exact audio time range for manual capture.</p>
+          <summary>Set times by hand</summary>
+          <p class="manual-note">For a passage the audio can't place: pick it in the text, then enter where it starts and ends, as 1:02:41 or in seconds. The audio must be paused inside that range.</p>
           <div class="manual-fields">
             <label class="field">
-              <span class="label">Passage starts at (seconds)</span>
-              <input id="range-start" type="number" min="0" step="0.01" inputmode="decimal">
+              <span class="label">Starts at</span>
+              <input id="range-start" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="1:02:41">
             </label>
             <label class="field">
-              <span class="label">Passage ends at (seconds)</span>
-              <input id="range-end" type="number" min="0" step="0.01" inputmode="decimal">
+              <span class="label">Ends at</span>
+              <input id="range-end" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="1:02:58">
             </label>
-            <button id="confirm-range" class="button" type="button">Confirm time range</button>
+            <button id="confirm-range" class="button" type="button">Set times</button>
           </div>
         </details>
 
-        <label class="visually-hidden" for="thought">One thought per annotation</label>
-        <textarea id="thought" class="thought" rows="1" placeholder="Focus here to pause playback and retain the selected passage."></textarea>
+        <label class="visually-hidden" for="thought">Your thought, saved as one note</label>
+        <textarea id="thought" class="thought" rows="1" placeholder="Click to pause and write a thought"></textarea>
         <div class="slip-actions">
           <p id="capture-status" class="capture-status" role="status" aria-live="polite"></p>
           <button id="discard-thought" class="button" type="button" hidden>Discard and resume</button>
-          <button id="save-thought" class="button button-primary" type="button" disabled>Save this thought</button>
+          <button id="save-thought" class="button button-primary" type="button" disabled>Save thought</button>
         </div>
       </div>
     </section>
