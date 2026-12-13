@@ -38,7 +38,11 @@ _STATIC_FILES = {
     "/": "index.html",
     "/reader.js": "reader.js",
     "/reader.css": "reader.css",
+    "/fonts/SourceSerif4Variable-Roman.ttf.woff2": "fonts/SourceSerif4Variable-Roman.ttf.woff2",
+    "/fonts/SourceSerif4Variable-Italic.ttf.woff2": "fonts/SourceSerif4Variable-Italic.ttf.woff2",
 }
+# Python 3.9's mimetypes table has no entry for WOFF2.
+_STATIC_TYPES = {".woff2": "font/woff2"}
 _SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"),
     (
@@ -264,7 +268,11 @@ class _ReaderRequestHandler(BaseHTTPRequestHandler):
         except FileNotFoundError:
             self._send_error_json(404, "reader asset not found")
             return
-        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        content_type = (
+            _STATIC_TYPES.get(path.suffix)
+            or mimetypes.guess_type(path.name)[0]
+            or "application/octet-stream"
+        )
         self._serve_file(path, content_type)
 
     def _serve_vault_file(

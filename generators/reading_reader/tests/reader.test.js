@@ -8,6 +8,7 @@ const {
   buildAnnotationPayload,
   describeAlignmentStatus,
   followsPlayback,
+  formatClock,
   mapPlaybackTime,
   mapTimeToFocus,
   parseBook,
@@ -682,4 +683,12 @@ test("clicking the picked paragraph again hands the page back to the audio", () 
   assert.equal(picked.passage.text, first.text);
   assert.equal(toggleManualSelection(picked, first), null);
   assert.equal(toggleManualSelection(picked, second).passage.text, second.text);
+});
+
+test("audio positions read as clock time a listener can find on the player", () => {
+  assert.equal(formatClock(0), "0:00");
+  assert.equal(formatClock(42.7), "0:42");
+  assert.equal(formatClock(61), "1:01");
+  assert.equal(formatClock(3761.9), "1:02:41");
+  assert.equal(formatClock(Number.NaN), "0:00");
 });

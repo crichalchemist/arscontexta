@@ -493,6 +493,15 @@
     };
   }
 
+  // Whole seconds as m:ss, or h:mm:ss from an hour on, matching the player's clock.
+  function formatClock(seconds) {
+    const total = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const secs = String(total % 60).padStart(2, "0");
+    return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
+  }
+
   function parseManualTimeRange(startValue, endValue) {
     if (typeof startValue !== "string" || !startValue.trim()) {
       throw new Error("Manual time range start is required.");
@@ -697,6 +706,20 @@
       mode: document.getElementById("mode"),
       followAudio: document.getElementById("follow-audio"),
       discardThought: document.getElementById("discard-thought"),
+      bookTitle: document.getElementById("book-title"),
+      openBook: document.getElementById("open-book"),
+      sectionTitle: document.getElementById("section-title"),
+      captureStatus: document.getElementById("capture-status"),
+      playPause: document.getElementById("play-pause"),
+      skipBack: document.getElementById("skip-back"),
+      skipForward: document.getElementById("skip-forward"),
+      scrub: document.getElementById("scrub"),
+      timeNow: document.getElementById("time-now"),
+      timeTotal: document.getElementById("time-total"),
+      speed: document.getElementById("speed"),
+      manualRange: document.getElementById("manual-range"),
+      rules: document.getElementById("rules"),
+      dock: document.querySelector(".dock"),
     };
     let book;
     let sidecar = null;
@@ -712,6 +735,13 @@
     let typingStarted = false;
     // Whether the audio was playing when capture paused it, so leaving capture resumes it.
     let resumeAfterCapture = false;
+    // Thoughts saved this session for the loaded pair; they hang beside their passages.
+    let sessionNotes = [];
+    let renderedSection = -1;
+    let renderedNotes = -1;
+    let lastLiveKey = "";
+    let followPausedUntil = 0;
+    let scrubbing = false;
     let lastFocusResult = {
       state: "manual",
       mode: "manual",
@@ -721,6 +751,10 @@
     const say = (message, kind = "info") => {
       elements.status.textContent = message;
       elements.status.dataset.kind = kind;
+    };
+    const note = (message, kind = "info") => {
+      elements.captureStatus.textContent = message;
+      elements.captureStatus.dataset.kind = kind;
     };
     const request = async (path, options) => {
       const response = await fetch(path, options);
@@ -880,47 +914,172 @@
       }
     }
 
-    function renderParagraphs() {
-      clear(elements.paragraphs);
-      const section = book.sections[activeSection];
+    function sameParagraph(passage, paragraph) {
+      return Boolean(
+        passage &&
+        passage.sectionId === paragraph.sectionId &&
+        passage.paragraphIndex === paragraph.paragraphIndex,
+      );
+    }
+
+    function selectParagraph(paragraph) {
+      selectedState = toggleManualSelection(selectedState, paragraph);
+      captureState = null;
+      elements.rangeStart.value = "";
+      elements.rangeEnd.value = "";
+      if (!selectedState) {
+        followAudio();
+        return;
+      }
+      renderFocus({
+        mode: "manual",
+        state: "manual",
+        message: "Manual passage selected; audio-word focus is intentionally unsynchronized. Confirm its time range below.",
+      });
+      describePassage(paragraph, "Selected passage");
+      updateProvenance(selectedState, elements.audio.currentTime || 0);
+      renderParagraphs();
+    }
+
+    // Builds the section's passages once, then only updates their state on each tick, so
+    // keyboard focus and hover survive playback.
+    function buildEntries(section) {
+      for (const node of elements.paragraphs.querySelectorAll(".entry")) node.remove();
       for (const paragraph of section.paragraphs) {
+        const entry = document.createElement("div");
+        entry.className = "entry";
         const button = document.createElement("button");
         button.type = "button";
         button.className = "passage";
         button.textContent = paragraph.text;
-        button.setAttribute("aria-pressed", Boolean(
-          selectedState &&
-          selectedState.passage &&
-          selectedState.passage.chapter === paragraph.chapter &&
-          selectedState.passage.sectionId === paragraph.sectionId &&
-          selectedState.passage.paragraphIndex === paragraph.paragraphIndex,
-        ));
-        button.addEventListener("click", () => {
-          selectedState = toggleManualSelection(selectedState, paragraph);
-          captureState = null;
-          elements.rangeStart.value = "";
-          elements.rangeEnd.value = "";
-          if (!selectedState) {
-            followAudio();
-            return;
+        button.addEventListener("click", () => selectParagraph(paragraph));
+        entry.append(button);
+        const notes = sessionNotes.filter((note) => sameParagraph(note, paragraph));
+        if (notes.length) {
+          const list = document.createElement("ul");
+          list.className = "notes";
+          list.setAttribute("aria-label", "Thoughts on this passage");
+          for (const note of notes) {
+            const item = document.createElement("li");
+            item.className = "note";
+            const mark = document.createElement("span");
+            mark.className = "note-mark";
+            mark.textContent = formatClock(note.position);
+            item.append(mark, document.createTextNode(note.body));
+            list.append(item);
           }
-          renderFocus({
-            mode: "manual",
-            state: "manual",
-            message: "Manual passage selected; audio-word focus is intentionally unsynchronized. Confirm its time range below.",
-          });
-          describePassage(paragraph, "Selected passage");
-          updateProvenance(selectedState, elements.audio.currentTime || 0);
-          renderParagraphs();
-        });
-        elements.paragraphs.append(button);
+          entry.append(list);
+        }
+        elements.paragraphs.append(entry);
       }
+      renderedSection = activeSection;
+      renderedNotes = sessionNotes.length;
+    }
+
+    function renderParagraphs() {
+      const section = book.sections[activeSection];
+      if (renderedSection !== activeSection || renderedNotes !== sessionNotes.length) {
+        buildEntries(section);
+      }
+      elements.sectionTitle.textContent = section.navLabel;
+      const live = lastFocusResult.mode === "automatic" ? lastFocusResult.passage : null;
+      const following = Boolean(live) && !(selectedState && selectedState.mode === "manual");
+      elements.paragraphs.dataset.following = String(following);
+      const entries = elements.paragraphs.querySelectorAll(".entry");
+      section.paragraphs.forEach((paragraph, index) => {
+        const button = entries[index] && entries[index].querySelector(".passage");
+        if (!button) return;
+        // Pressed means picked by hand; the passage the audio is on is marked as live instead.
+        const pressed = Boolean(
+          selectedState && selectedState.mode === "manual" && selectedState.passage &&
+          sameParagraph(selectedState.passage, paragraph),
+        );
+        button.setAttribute("aria-pressed", String(pressed));
+        const isLive = following && sameParagraph(live, paragraph);
+        const wasLive = button.dataset.live === "true";
+        button.dataset.live = String(isLive);
+        if (isLive) {
+          markSpokenWord(button, paragraph.text, lastFocusResult.focus);
+          followPassage(button, `${paragraph.sectionId}:${paragraph.paragraphIndex}`);
+        } else if (wasLive) {
+          button.textContent = paragraph.text;
+        }
+      });
       elements.followAudio.hidden = !(book && selectedState && selectedState.mode === "manual");
+      elements.manualRange.hidden = following && !(typingStarted && !captureState);
+      drawRules();
+    }
+
+    // The spoken word is underlined in rubric inside the live passage.
+    function markSpokenWord(button, text, focus) {
+      const key = focus ? `${focus.charStart}:${focus.charEnd}` : "";
+      if (button.dataset.mark === key) return;
+      button.dataset.mark = key;
+      clear(button);
+      if (!focus || !Number.isInteger(focus.charStart) || !Number.isInteger(focus.charEnd)) {
+        button.textContent = text;
+        return;
+      }
+      const mark = document.createElement("mark");
+      mark.textContent = text.slice(focus.charStart, focus.charEnd);
+      button.append(
+        document.createTextNode(text.slice(0, focus.charStart)),
+        mark,
+        document.createTextNode(text.slice(focus.charEnd)),
+      );
+    }
+
+    // Keeps the live passage in view, unless the reader scrolled away in the last moments.
+    function followPassage(button, key) {
+      if (key === lastLiveKey) return;
+      lastLiveKey = key;
+      if (Date.now() < followPausedUntil) return;
+      const reduce = globalThis.matchMedia && globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      button.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+    }
+
+    // The ruling engine: draws the live passage's rubric rule and the bracket that ties each
+    // margin note back to its passage, from live layout boxes, at one device pixel.
+    function drawRules() {
+      const svg = elements.rules;
+      const box = elements.paragraphs.getBoundingClientRect();
+      svg.setAttribute("width", String(Math.round(box.width)));
+      svg.setAttribute("height", String(Math.round(box.height)));
+      const paths = [];
+      const edge = (value) => Math.round(value) + 0.5;
+      for (const entry of elements.paragraphs.querySelectorAll(".entry")) {
+        const passage = entry.querySelector(".passage");
+        const p = passage.getBoundingClientRect();
+        const top = edge(p.top - box.top + 4);
+        const bottom = edge(p.bottom - box.top - 4);
+        if (passage.dataset.live === "true") {
+          const x = edge(p.left - box.left + 4);
+          paths.push(`M${x + 4},${top}H${x}V${bottom}H${x + 4}`);
+        }
+        const notes = entry.querySelector(".notes");
+        if (!notes) continue;
+        const n = notes.getBoundingClientRect();
+        if (n.left - p.right > 8) {
+          const x = edge(n.left - box.left);
+          paths.push(`M${x + 6},${top}H${x}V${Math.max(bottom, edge(n.bottom - box.top - 4))}H${x + 6}`);
+        } else {
+          const x = edge(n.left - box.left + 8);
+          paths.push(`M${x + 6},${top}H${x}V${edge(n.bottom - box.top - 4)}H${x + 6}`);
+        }
+      }
+      clear(svg);
+      for (const d of paths) {
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", d);
+        svg.append(path);
+      }
     }
 
     function followAudio() {
       selectedState = null;
       captureState = null;
+      lastLiveKey = "";
+      followPausedUntil = 0;
       say("Following the audio again.", "info");
       renderParagraphs();
       acceptMappedTime();
@@ -941,7 +1100,7 @@
           }));
         }
       } catch (error) {
-        say(`Couldn't keep a backup of this draft: ${error.message}`, "warning");
+        note(`Couldn't keep a backup of this draft: ${error.message}`, "warning");
       }
     }
 
@@ -963,7 +1122,7 @@
         updateProvenance(captureState, captureState.capturePosition);
       }
       elements.saveThought.disabled = !captureState;
-      say(captureState
+      note(captureState
         ? "Restored your unsaved thought and the passage it was anchored to."
         : "Restored your unsaved thought. Select a passage to anchor it.", "info");
     }
@@ -990,7 +1149,7 @@
       storeDraft();
       elements.thought.blur();
       releaseCapture(true);
-      say(resumed ? "Thought discarded; playback resumed." : "Thought discarded.", "info");
+      note(resumed ? "Thought discarded; playback resumed." : "Thought discarded.", "info");
     }
 
     function acceptMappedTime() {
@@ -1082,17 +1241,17 @@
       }
       if (!selectedState || selectedState.mode === "uncertain") {
         captureState = null;
-        say("Playback paused. Select a passage manually and confirm its time range.", "warning");
+        note("Playback paused. Select a passage manually and confirm its time range.", "warning");
         return;
       }
       try {
         captureState = beginCapture(selectedState, currentTime);
         selectedState = captureState;
-        say("Playback paused; the selected passage and audio position are retained.", "success");
+        note("Playback paused; the selected passage and audio position are retained.", "success");
         updateProvenance(captureState, captureState.capturePosition);
       } catch (error) {
         captureState = null;
-        say(`Playback paused. ${error.message}`, "warning");
+        note(`Playback paused. ${error.message}`, "warning");
       }
     }
 
@@ -1115,6 +1274,15 @@
         bookPath = nextBookPath;
         audioPath = nextAudioPath;
         book = nextBook;
+        const bookName = nextBookPath.split("/").pop().replace(/\.md$/i, "");
+        elements.bookTitle.textContent = bookName;
+        document.title = `${bookName} · Synchronized Reader`;
+        document.body.dataset.loaded = "true";
+        form.dataset.collapsed = "true";
+        elements.openBook.setAttribute("aria-expanded", "false");
+        renderedSection = -1;
+        lastLiveKey = "";
+        loadNotes();
         elements.thought.value = "";
         elements.discardThought.hidden = true;
         resumeAfterCapture = false;
@@ -1177,7 +1345,7 @@
       if (event.key !== "Escape" || !book) return;
       if (typingStarted) {
         if (elements.thought.value.trim()) {
-          say("Your thought is kept. Use Discard and resume to drop it.", "info");
+          note("Your thought is kept. Use Discard and resume to drop it.", "info");
         } else {
           discardThought();
         }
@@ -1196,7 +1364,7 @@
 
     elements.confirmRange.addEventListener("click", () => {
       if (!selectedState || !selectedState.passage) {
-        say("Select a paragraph before confirming its manual time range.", "warning");
+        note("Select a paragraph before confirming its manual time range.", "warning");
         return;
       }
       try {
@@ -1215,11 +1383,11 @@
         }
         elements.mode.textContent = "Manual passage and time range confirmed.";
         updateProvenance(selectedState, elements.audio.currentTime || 0);
-        say("Manual passage time range confirmed.", "success");
+        note("Manual passage time range confirmed.", "success");
         elements.saveThought.disabled = !elements.thought.value.trim() || !captureState;
       } catch (error) {
         captureState = null;
-        say(error.message, "warning");
+        note(error.message, "warning");
       }
     });
 
@@ -1241,19 +1409,140 @@
           },
           body: JSON.stringify(payload),
         });
+        sessionNotes.push({
+          sectionId: captureState.passage.sectionId,
+          paragraphIndex: captureState.passage.paragraphIndex,
+          position: captureState.capturePosition,
+          body: elements.thought.value.trim(),
+        });
+        storeNotes();
+        const resume = resumeAfterCapture;
         elements.thought.value = "";
         storeDraft();
-        captureState = null;
-        typingStarted = false;
-        resumeAfterCapture = false;
-        elements.discardThought.hidden = true;
         elements.thought.blur();
-        elements.saveThought.disabled = true;
-        say("Thought saved as its own annotation record.", "success");
+        releaseCapture(resume);
+        note(resume
+          ? "Thought saved as its own annotation record; playback resumed."
+          : "Thought saved as its own annotation record.", "success");
       } catch (error) {
-        say(error.message, "error");
+        note(error.message, "error");
       }
     });
+
+    const notesKey = () => `arscontexta-reader-notes:${bookPath}|${audioPath}`;
+
+    function storeNotes() {
+      try {
+        globalThis.sessionStorage.setItem(notesKey(), JSON.stringify(sessionNotes));
+      } catch (error) {
+        note(`Couldn't keep this session's notes for a reload: ${error.message}`, "warning");
+      }
+    }
+
+    function loadNotes() {
+      try {
+        const saved = JSON.parse(globalThis.sessionStorage.getItem(notesKey()) || "[]");
+        sessionNotes = Array.isArray(saved) ? saved : [];
+      } catch (error) {
+        sessionNotes = [];
+        note(`Couldn't read this session's earlier notes: ${error.message}`, "warning");
+      }
+    }
+
+    function showClock() {
+      const { audio } = elements;
+      elements.timeNow.textContent = formatClock(audio.currentTime);
+      if (!scrubbing) elements.scrub.value = String(Math.floor(audio.currentTime || 0));
+    }
+
+    function togglePlayback() {
+      const { audio } = elements;
+      if (!audio.getAttribute("src")) return;
+      if (audio.paused) {
+        audio.play().catch((error) => say(`Couldn't start playback: ${error.message}`, "warning"));
+      } else {
+        audio.pause();
+      }
+    }
+
+    function skip(seconds) {
+      const { audio } = elements;
+      const end = Number.isFinite(audio.duration) ? audio.duration : audio.currentTime + seconds;
+      audio.currentTime = Math.min(Math.max((audio.currentTime || 0) + seconds, 0), end);
+    }
+
+    elements.audio.addEventListener("loadedmetadata", () => {
+      const duration = Number.isFinite(elements.audio.duration) ? elements.audio.duration : 0;
+      elements.scrub.max = String(Math.floor(duration));
+      elements.timeTotal.textContent = formatClock(duration);
+      for (const control of [elements.playPause, elements.skipBack, elements.skipForward, elements.scrub, elements.speed]) {
+        control.disabled = false;
+      }
+      elements.audio.playbackRate = Number(elements.speed.value);
+      showClock();
+    });
+    elements.audio.addEventListener("timeupdate", showClock);
+    elements.audio.addEventListener("seeked", showClock);
+    elements.audio.addEventListener("play", () => {
+      elements.playPause.textContent = "Pause";
+    });
+    elements.audio.addEventListener("pause", () => {
+      elements.playPause.textContent = "Play";
+    });
+    elements.playPause.addEventListener("click", togglePlayback);
+    elements.skipBack.addEventListener("click", () => skip(-15));
+    elements.skipForward.addEventListener("click", () => skip(15));
+    elements.speed.addEventListener("change", () => {
+      elements.audio.playbackRate = Number(elements.speed.value);
+    });
+    elements.scrub.addEventListener("pointerdown", () => {
+      scrubbing = true;
+    });
+    elements.scrub.addEventListener("change", () => {
+      scrubbing = false;
+      elements.audio.currentTime = Number(elements.scrub.value);
+    });
+    elements.scrub.addEventListener("input", () => {
+      elements.timeNow.textContent = formatClock(Number(elements.scrub.value));
+    });
+    document.addEventListener("keydown", (event) => {
+      const target = event.target;
+      const typing = target && target.closest && target.closest("input, textarea, select, button, summary");
+      if (event.key === " " && !typing && book) {
+        event.preventDefault();
+        togglePlayback();
+      }
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && target === elements.thought) {
+        event.preventDefault();
+        if (!elements.saveThought.disabled) elements.saveThought.click();
+      }
+    });
+    // A reader who scrolls away is reading elsewhere; let them, for a few seconds.
+    for (const type of ["wheel", "touchmove"]) {
+      globalThis.addEventListener(type, () => {
+        followPausedUntil = Date.now() + 8000;
+      }, { passive: true });
+    }
+    elements.openBook.addEventListener("click", () => {
+      const open = form.dataset.collapsed === "true";
+      form.dataset.collapsed = String(!open);
+      elements.openBook.setAttribute("aria-expanded", String(open));
+      if (open) elements.bookPath.focus();
+    });
+    if (globalThis.ResizeObserver) {
+      new ResizeObserver(() => {
+        document.documentElement.style.setProperty("--dock-h", `${Math.ceil(elements.dock.getBoundingClientRect().height)}px`);
+        if (book) drawRules();
+      }).observe(elements.dock);
+      new ResizeObserver(() => {
+        if (book) drawRules();
+      }).observe(elements.paragraphs);
+    }
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => {
+        if (book) drawRules();
+      });
+    }
 
     sessionId = globalThis.crypto.randomUUID();
     // Review-and-queue groups thoughts by this ID; show it so the user need not
@@ -1267,6 +1556,7 @@
     buildAnnotationPayload,
     describeAlignmentStatus,
     followsPlayback,
+    formatClock,
     mapPlaybackTime,
     mapTimeToFocus,
     mount,
