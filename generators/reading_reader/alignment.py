@@ -505,8 +505,10 @@ def parse_whisper_json(payload: str) -> Tuple[TranscriptWord, ...]:
                 offsets.get("from"), "token offsets.from"
             )
             end_ms = _require_json_integer(offsets.get("to"), "token offsets.to")
-            if end_ms <= start_ms:
-                raise ValueError("token offsets.to must be greater than offsets.from")
+            # whisper.cpp times some real words with zero length (from == to); those
+            # words are dropped below. A token that ends before it starts is corrupt.
+            if end_ms < start_ms:
+                raise ValueError("token offsets.to must not be less than offsets.from")
             confidence = _require_json_probability(
                 token.get("p"), f"transcription[{segment_index}].tokens[{token_index}].p"
             )
@@ -548,11 +550,17 @@ def parse_whisper_json(payload: str) -> Tuple[TranscriptWord, ...]:
 
         if not overlapping:
             raise ValueError("transcript word has no timestamped tokens")
+        start_ms = min(token.start_ms for token in overlapping)
+        end_ms = max(token.end_ms for token in overlapping)
+        if end_ms <= start_ms:
+            # An untimed word cannot anchor anything; leave it unanchored rather than
+            # invent a duration or fail the whole book.
+            continue
         words.append(
             TranscriptWord(
                 text=word_match.group(),
-                start=min(token.start_ms for token in overlapping) / 1000,
-                end=max(token.end_ms for token in overlapping) / 1000,
+                start=start_ms / 1000,
+                end=end_ms / 1000,
                 confidence=min(token.confidence for token in overlapping),
             )
         )

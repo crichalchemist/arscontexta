@@ -268,6 +268,26 @@ class ReadingReaderServerTests(unittest.TestCase):
         self.assertEqual(self.book_path.read_bytes(), self.book_bytes)
         self.assertEqual(self.audio_path.read_bytes(), self.audio_bytes)
 
+    def test_serves_the_reader_typeface_from_its_own_static_folder(self):
+        # The page's CSP allows fonts only from 'self', so the reader's typeface must
+        # come from this server, as WOFF2, and nothing else under fonts/ is reachable.
+        fonts = self.static / "fonts"
+        fonts.mkdir()
+        roman = b"wOF2-roman-fixture"
+        (fonts / "SourceSerif4Variable-Roman.ttf.woff2").write_bytes(roman)
+        (fonts / "SourceSerif4Variable-Italic.ttf.woff2").write_bytes(b"wOF2-italic")
+        (fonts / "LICENSE.md").write_text("license", encoding="utf-8")
+
+        status, body, headers = self.request("/fonts/SourceSerif4Variable-Roman.ttf.woff2")
+        italic_status, _, _ = self.request("/fonts/SourceSerif4Variable-Italic.ttf.woff2")
+        license_status, _, _ = self.request("/fonts/LICENSE.md")
+
+        self.assertEqual(status, 200)
+        self.assertEqual(body, roman)
+        self.assertEqual(headers.get_content_type(), "font/woff2")
+        self.assertEqual(italic_status, 200)
+        self.assertEqual(license_status, 404)
+
     def test_serves_bounded_audio_ranges_with_standard_headers(self):
         self.audio_path.write_bytes(bytes(range(100)))
         path = "/api/audio?" + urlencode({"path": "books/Book.mp3"})
