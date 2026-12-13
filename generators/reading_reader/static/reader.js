@@ -372,6 +372,15 @@
       }
       return { state: "automatic", passage, audioPosition: time, message: "Automatic alignment." };
     }
+    // Before the first aligned passage (an intro, a publisher preamble) and after the
+    // last, nothing is wrong: the reader is waiting for the narration.
+    const segments = alignment.segments || [];
+    if (segments.length && time < segments[0].start) {
+      return { state: "waiting", passage: null, message: "Ready. The page follows from the first spoken word." };
+    }
+    if (segments.length && time > segments[segments.length - 1].end) {
+      return { state: "waiting", passage: null, message: "Past the last aligned passage." };
+    }
     return { state: "unmatched", passage: null, message: "No confirmed passage at this audio position." };
   }
 
@@ -693,6 +702,7 @@
       focalCueToggle: document.getElementById("focal-cue-toggle"),
       focusMessage: document.getElementById("focus-message"),
       sectionNav: document.getElementById("section-nav"),
+      sectionSelect: document.getElementById("section-select"),
       paragraphs: document.getElementById("paragraphs"),
       audio: document.getElementById("audio"),
       provenance: document.getElementById("provenance"),
@@ -825,7 +835,9 @@
               ? "Unsynchronized · no confirmed passage"
               : state === "gap"
                 ? "Unsynchronized · no word timestamp"
-                : "Unsynchronized · manual page mode";
+                : state === "waiting"
+                  ? "Waiting for narration"
+                  : "Unsynchronized · manual page mode";
 
       clear(elements.focusWord);
       clear(elements.focusCue);
@@ -855,8 +867,7 @@
       } else {
         elements.focusWord.textContent = "—";
         elements.focusWord.setAttribute("aria-label", "No synchronized focus word");
-        elements.focusMessage.textContent =
-          `${result.message} The full page below remains available for reading and manual passage selection.`;
+        elements.focusMessage.textContent = result.message;
         const pageMode = state === "stale"
           ? "Manual page mode · stale alignment"
           : state === "uncertain"
@@ -865,7 +876,9 @@
               ? "Manual page mode · no word timestamp"
               : state === "unmatched"
                 ? "Manual page mode · unmatched audio"
-                : "Manual page mode";
+                : state === "waiting"
+                  ? "Waiting for the first spoken word"
+                  : "Manual page mode";
         elements.mode.textContent = pageMode;
         elements.mode.classList.toggle(
           "warning",
@@ -890,6 +903,14 @@
         });
         elements.sectionNav.append(button);
       });
+      clear(elements.sectionSelect);
+      book.sections.forEach((section, index) => {
+        const option = document.createElement("option");
+        option.value = String(index);
+        option.textContent = `${index + 1}. ${section.navLabel}`;
+        elements.sectionSelect.append(option);
+      });
+      elements.sectionSelect.value = String(activeSection);
     }
 
     function describePassage(passage, label) {
@@ -1054,23 +1075,27 @@
         const bottom = edge(p.bottom - box.top - 4);
         if (passage.dataset.live === "true") {
           const x = edge(p.left - box.left + 4);
-          paths.push(`M${x + 4},${top}H${x}V${bottom}H${x + 4}`);
+          paths.push({ d: `M${x + 4},${top}H${x}V${bottom}H${x + 4}`, live: true });
         }
         const notes = entry.querySelector(".notes");
         if (!notes) continue;
         const n = notes.getBoundingClientRect();
         if (n.left - p.right > 8) {
-          const x = edge(n.left - box.left);
-          paths.push(`M${x + 6},${top}H${x}V${Math.max(bottom, edge(n.bottom - box.top - 4))}H${x + 6}`);
+          // Margin: the top arm leaves the passage's edge and crosses the gutter, so the
+          // note is visibly ruled back to the passage it belongs to.
+          const x = edge(n.left - box.left - 6);
+          const from = edge(p.right - box.left + 6);
+          paths.push({ d: `M${from},${top}H${x}V${Math.max(bottom, edge(n.bottom - box.top - 4))}H${x + 6}` });
         } else {
           const x = edge(n.left - box.left + 8);
-          paths.push(`M${x + 6},${top}H${x}V${edge(n.bottom - box.top - 4)}H${x + 6}`);
+          paths.push({ d: `M${x + 6},${top}H${x}V${edge(n.bottom - box.top - 4)}H${x + 6}` });
         }
       }
       clear(svg);
-      for (const d of paths) {
+      for (const rule of paths) {
         const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        path.setAttribute("d", d);
+        path.setAttribute("d", rule.d);
+        if (rule.live) path.setAttribute("class", "live-rule");
         svg.append(path);
       }
     }
@@ -1334,6 +1359,11 @@
     elements.audio.addEventListener("timeupdate", acceptMappedTime);
     elements.audio.addEventListener("seeked", acceptMappedTime);
     elements.focalCueToggle.addEventListener("change", () => renderFocus(lastFocusResult));
+    elements.sectionSelect.addEventListener("change", () => {
+      activeSection = Number(elements.sectionSelect.value);
+      renderSections();
+      renderParagraphs();
+    });
     elements.thought.addEventListener("focus", startTypingCapture);
     elements.thought.addEventListener("input", () => {
       elements.saveThought.disabled = !elements.thought.value.trim() || !captureState;

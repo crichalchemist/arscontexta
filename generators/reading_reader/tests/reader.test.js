@@ -692,3 +692,15 @@ test("audio positions read as clock time a listener can find on the player", () 
   assert.equal(formatClock(3761.9), "1:02:41");
   assert.equal(formatClock(Number.NaN), "0:00");
 });
+
+test("before the first spoken word and after the last, the reader is waiting, not failing", () => {
+  const book = parseBook(markdown);
+  const alignment = riverAlignment();
+  const at = (time) => mapPlaybackTime({
+    time, book, sidecar: alignment, alignmentStatus: "current", prepared: prepareAlignment(book, alignment),
+  });
+  assert.equal(at(2).state, "waiting");
+  assert.equal(at(2).passage, null);
+  assert.equal(at(12).state, "waiting");
+  assert.equal(at(8.6).state, "automatic");
+});

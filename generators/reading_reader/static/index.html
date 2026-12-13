@@ -41,20 +41,20 @@
       <div id="focus-display" class="focus-display" data-state="manual">
         <p id="focus-word" class="focus-word" aria-hidden="true">—</p>
         <p id="focus-cue" class="focus-cue" aria-hidden="true"></p>
-        <p id="focus-mode" class="focus-mode">Unsynchronized · manual page mode</p>
+        <p id="focus-mode" class="visually-hidden">Unsynchronized · manual page mode</p>
         <p id="focus-message" class="focus-message">
           Load a book and verified alignment to enable audio focus. The full page below remains available for manual reading and passage selection.
         </p>
       </div>
-      <label class="toggle">
-        <input id="focal-cue-toggle" type="checkbox" checked>
-        Focal-letter cue
-      </label>
     </section>
 
     <main class="reading" aria-label="Full book context and manual passage selection">
       <nav class="sections" aria-label="Sections" id="section-nav"></nav>
       <article class="pane">
+        <label class="section-pick">
+          <span class="visually-hidden">Section</span>
+          <select id="section-select"></select>
+        </label>
         <div class="pane-head">
           <h2 id="section-title" class="section-title">Full book context</h2>
           <p id="mode" class="mode-label">Manual page mode</p>
@@ -85,6 +85,10 @@
             <option value="1.75">1.75×</option>
             <option value="2">2×</option>
           </select>
+        </label>
+        <label class="toggle">
+          <input id="focal-cue-toggle" type="checkbox" checked>
+          Focal letter
         </label>
       </div>
 

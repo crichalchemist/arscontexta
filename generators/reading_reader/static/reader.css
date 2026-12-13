@@ -27,7 +27,6 @@
   --rule: #6f6b63;
   --rubric: #b8341f;
   --rubric-ink: #f3eee3;
-  --ochre: #8a5a0f;
   --tint: #e2d9c6;
   --serif: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif;
   --chrome: 0.8125rem;
@@ -44,7 +43,6 @@
     --rule: #8f8a80;
     --rubric: #e0654f;
     --rubric-ink: #171614;
-    --ochre: #d9a441;
     --tint: #2c2925;
   }
 }
@@ -267,7 +265,7 @@ select:focus-visible {
 
 .status[data-kind="warning"],
 .capture-status[data-kind="warning"] {
-  color: var(--ochre);
+  color: var(--ink);
 }
 
 .status[data-kind="error"],
@@ -337,12 +335,6 @@ body[data-loaded="true"] .opener[data-collapsed="true"] {
   color: var(--ink);
 }
 
-.focus-display[data-state="stale"] .focus-mode,
-.focus-display[data-state="uncertain"] .focus-mode,
-.focus-display[data-state="unmatched"] .focus-mode {
-  color: var(--ochre);
-}
-
 .focus-message {
   max-width: 52ch;
   margin: 0;
@@ -352,7 +344,6 @@ body[data-loaded="true"] .opener[data-collapsed="true"] {
 
 .toggle {
   display: inline-flex;
-  margin-top: 0.6rem;
   align-items: center;
   gap: 0.4rem;
   color: var(--slate);
@@ -360,7 +351,27 @@ body[data-loaded="true"] .opener[data-collapsed="true"] {
 }
 
 .toggle input {
-  accent-color: var(--rubric);
+  appearance: none;
+  display: grid;
+  place-content: center;
+  width: 0.85rem;
+  height: 0.85rem;
+  margin: 0;
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  background: transparent;
+}
+
+.toggle input::before {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  background: var(--ink);
+  transform: scale(0);
+}
+
+.toggle input:checked::before {
+  transform: scale(1);
 }
 
 /* Reading */
@@ -375,7 +386,7 @@ body[data-loaded="true"] .opener[data-collapsed="true"] {
 }
 
 .sections {
-  display: flex;
+  display: none;
   gap: 0.25rem;
   overflow-x: auto;
   padding-block: 0.4rem;
@@ -428,7 +439,7 @@ body[data-loaded="true"] .opener[data-collapsed="true"] {
 }
 
 .mode-label.warning {
-  color: var(--ochre);
+  color: var(--ink);
 }
 
 .current-passage {
@@ -459,10 +470,14 @@ body[data-loaded="true"] .opener[data-collapsed="true"] {
 
 .rules path {
   fill: none;
-  stroke: var(--rubric);
+  stroke: var(--rule);
   stroke-width: 1;
   shape-rendering: crispEdges;
   vector-effect: non-scaling-stroke;
+}
+
+.rules path.live-rule {
+  stroke: var(--rubric);
 }
 
 .entry {
@@ -584,7 +599,49 @@ body[data-loaded="false"] .colophon {
 .scrub {
   flex: 1 1 8rem;
   min-width: 6rem;
-  accent-color: var(--rubric);
+  height: 1.5rem;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.scrub:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.scrub::-webkit-slider-runnable-track {
+  height: 1px;
+  background: var(--rule);
+}
+
+.scrub::-moz-range-track {
+  height: 1px;
+  background: var(--rule);
+}
+
+.scrub::-moz-range-progress {
+  height: 1px;
+  background: var(--ink);
+}
+
+.scrub::-webkit-slider-thumb {
+  appearance: none;
+  width: 0.4rem;
+  height: 1rem;
+  margin-top: calc(-0.5rem + 0.5px);
+  border: 0;
+  border-radius: 0;
+  background: var(--ink);
+}
+
+.scrub::-moz-range-thumb {
+  width: 0.4rem;
+  height: 1rem;
+  border: 0;
+  border-radius: 0;
+  background: var(--ink);
 }
 
 .time-label {
@@ -596,7 +653,51 @@ body[data-loaded="false"] .colophon {
 .speed select {
   width: auto;
   min-height: 2.25rem;
-  padding: 0.2rem 0.4rem;
+  padding: 0.2rem 1.5rem 0.2rem 0.5rem;
+}
+
+.speed,
+.section-pick {
+  position: relative;
+  display: inline-block;
+}
+
+.speed select,
+.section-pick select {
+  appearance: none;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+/* An authored chevron in the text colour, drawn with a mask so both schemes share it. */
+.speed::after,
+.section-pick::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0.55rem;
+  width: 0.5rem;
+  height: 0.3rem;
+  margin-top: -0.15rem;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M0 0h10L5 6z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M0 0h10L5 6z'/%3E%3C/svg%3E") center / contain no-repeat;
+  pointer-events: none;
+}
+
+.section-pick {
+  display: block;
+  margin-bottom: 0.6rem;
+}
+
+.section-pick select {
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.2rem 1.5rem 0.2rem 0.5rem;
+  font-family: var(--serif);
+  font-size: var(--chrome);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.08em;
 }
 
 .slip {
@@ -626,17 +727,16 @@ body[data-loaded="false"] .colophon {
 
 /* The slip rests at one line and opens when a thought starts. */
 .thought {
-  height: 2.75rem;
+  field-sizing: content;
   min-height: 2.75rem;
   resize: none;
   line-height: 1.5;
-  transition: height 180ms ease-out;
+  transition: min-height 180ms ease-out;
 }
 
 .thought:focus,
 .thought:not(:placeholder-shown) {
-  height: 6.5rem;
-  resize: vertical;
+  min-height: 6.5rem;
 }
 
 .slip-actions {
@@ -656,6 +756,21 @@ body[data-loaded="false"] .colophon {
 .manual-range summary {
   color: var(--slate);
   cursor: pointer;
+  list-style: none;
+}
+
+.manual-range summary::-webkit-details-marker {
+  display: none;
+}
+
+.manual-range summary::before {
+  content: "+";
+  display: inline-block;
+  width: 1em;
+}
+
+.manual-range[open] summary::before {
+  content: "\2212";
 }
 
 .manual-note {
@@ -705,7 +820,12 @@ body[data-loaded="false"] .colophon {
     padding-inline: 2rem;
   }
 
+  .section-pick {
+    display: none;
+  }
+
   .sections {
+    display: flex;
     position: sticky;
     top: 1rem;
     align-self: start;
