@@ -155,7 +155,13 @@ body {
 
 .bar-actions {
   display: flex;
-  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+body[data-loaded="false"] .bar .toggle {
+  display: none;
 }
 
 body[data-loaded="false"] #align-book {
