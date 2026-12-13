@@ -502,6 +502,14 @@
     };
   }
 
+  // The passage the audio is in. Passage-level, not word-level: the word result is not
+  // automatic in a pause between words, and keying the highlight on it made the live
+  // passage flicker off at every gap.
+  function livePassageAt(timing) {
+    const result = mapPlaybackTime(timing);
+    return result.state === "automatic" ? result.passage : null;
+  }
+
   // Whole seconds as m:ss, or h:mm:ss from an hour on, matching the player's clock.
   function formatClock(seconds) {
     const total = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
@@ -1226,7 +1234,13 @@
         alignmentStatus,
         prepared: preparedAlignment,
       });
-      livePassage = result.state === "automatic" ? result.passage : null;
+      livePassage = livePassageAt({
+        time: elements.audio.currentTime || 0,
+        book,
+        sidecar,
+        alignmentStatus,
+        prepared: preparedAlignment,
+      });
       if (result.passage && result.state === "automatic") {
         const sectionIndex = book.sections.findIndex(
           (candidate) => candidate.id === result.passage.sectionId,
@@ -1628,6 +1642,7 @@
     describeAlignmentStatus,
     followsPlayback,
     formatClock,
+    livePassageAt,
     mapPlaybackTime,
     mapTimeToFocus,
     mount,

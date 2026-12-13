@@ -9,6 +9,7 @@ const {
   describeAlignmentStatus,
   followsPlayback,
   formatClock,
+  livePassageAt,
   mapPlaybackTime,
   mapTimeToFocus,
   parseBook,
@@ -191,9 +192,10 @@ test("uses visible manual page mode when focus alignment is missing, stale, unce
     anchor("Opening", 0, "east", 6, 7, 0.95),
   ]);
   const cases = [
-    { time: 4.5, sidecar: null, alignmentStatus: "unavailable", state: "manual" },
-    { time: 4.5, sidecar: alignment, alignmentStatus: "stale", state: "stale" },
-    { time: 4.5, sidecar: alignment, alignmentStatus: "current", state: "uncertain" },
+    // Each stop tells the reader the way back: align, or pick the passage by hand.
+    { time: 4.5, sidecar: null, alignmentStatus: "unavailable", state: "manual", says: /align this book/i },
+    { time: 4.5, sidecar: alignment, alignmentStatus: "stale", state: "stale", says: /align this book again/i },
+    { time: 4.5, sidecar: alignment, alignmentStatus: "current", state: "uncertain", says: /pick the one you mean/i },
     {
       time: 6.5,
       sidecar: sidecar([
@@ -202,6 +204,8 @@ test("uses visible manual page mode when focus alignment is missing, stale, unce
       ]),
       alignmentStatus: "current",
       state: "gap",
+      // A pause between words is ordinary: no instruction, nothing to fix.
+      says: /^Between words\.$/,
     },
   ];
 
@@ -210,8 +214,7 @@ test("uses visible manual page mode when focus alignment is missing, stale, unce
     assert.equal(result.state, scenario.state);
     assert.equal(result.mode, "manual");
     assert.equal(result.focus, null);
-    // Whatever stopped the follow, the reader is told in a sentence.
-    assert.match(result.message, /\w.*\.$/);
+    assert.match(result.message, scenario.says);
   }
 });
 
@@ -447,7 +450,7 @@ test("annotation payload requires a safe vault-relative audio source path", () =
     annotationId: "thought-11",
   };
 
-  assert.throws(() => buildAnnotationPayload(capture, details), /audio/i);
+  assert.throws(() => buildAnnotationPayload(capture, details), /audio before saving/i);
   for (const audioPath of ["/outside.mp3", "../outside.mp3", "C:\\outside.mp3"]) {
     assert.throws(
       () => buildAnnotationPayload(capture, { ...details, audioPath }),
@@ -715,4 +718,17 @@ test("hand-entered times accept the clock form the player shows, as well as seco
   assert.throws(() => parseManualTimeRange("1:75", "2:00"), /start/i);
   assert.throws(() => parseManualTimeRange("ten", "12"), /start/i);
   assert.throws(() => parseManualTimeRange("0:10", "0:10"), /end.*after/i);
+});
+
+test("the passage being narrated stays live through a pause between words, and nothing is live past the narration", () => {
+  const book = parseBook(markdown);
+  const alignment = riverAlignment();
+  const at = (time) => livePassageAt({
+    time, book, sidecar: alignment, alignmentStatus: "current", prepared: prepareAlignment(book, alignment),
+  });
+  const gap = at(9.2);
+  assert.ok(gap, "a word gap inside a passage keeps that passage live");
+  assert.equal(gap.text, at(9.4).text);
+  assert.equal(at(12), null);
+  assert.equal(livePassageAt({ time: 9.2, book, sidecar: null, alignmentStatus: "unavailable" }), null);
 });

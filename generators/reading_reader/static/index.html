@@ -10,7 +10,7 @@
     <script src="/reader.js" defer></script>
   </head>
   <body data-loaded="false">
-    <a class="skip-link" href="#thought">Skip to the thought box</a>
+    <a class="skip-link" href="#playback">Skip to playback and notes</a>
     <header class="bar">
       <h1 id="book-title" class="book-title">Synchronized Reader</h1>
       <p id="alignment-status" class="bar-status" role="status" aria-live="polite"></p>
@@ -72,7 +72,7 @@
       </article>
     </main>
 
-    <section class="dock" aria-label="Playback and thought capture">
+    <section id="playback" class="dock" tabindex="-1" aria-label="Playback and thought capture">
       <div class="transport" role="group" aria-label="Playback">
         <audio id="audio" preload="metadata" aria-label="Audiobook playback"></audio>
         <button id="play-pause" class="button button-transport" type="button" disabled>Play</button>

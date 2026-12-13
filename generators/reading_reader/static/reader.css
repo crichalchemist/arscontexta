@@ -869,7 +869,8 @@ body[data-loaded="false"] .colophon {
   }
 }
 
-/* F16: the passages are buttons, so a keyboard reader can jump past them. */
+/* F16: the passages are buttons, so a keyboard reader can jump past them. The target is
+   the dock, not the thought box: focusing the box pauses the audio. */
 .skip-link {
   position: absolute;
   top: 0.5rem;
