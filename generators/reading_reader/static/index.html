@@ -66,6 +66,7 @@
           <div class="reading-heading">
             <h2>Full book context</h2>
             <p id="mode" class="mode-label">Manual page mode</p>
+            <button id="follow-audio" class="secondary-button" type="button" hidden>Follow audio</button>
           </div>
           <p id="current-passage" class="current-passage">Load a book to show its passages.</p>
           <div id="paragraphs" class="paragraph-list"></div>
@@ -91,6 +92,7 @@
         <label for="thought">One thought per annotation</label>
         <textarea id="thought" rows="4" placeholder="Focus here to pause playback and retain the selected passage."></textarea>
         <button id="save-thought" class="primary-button" type="button" disabled>Save this thought</button>
+        <button id="discard-thought" class="secondary-button" type="button" hidden>Discard and resume</button>
         <p id="session-label" class="provenance">Reading session: starting…</p>
       </section>
     </main>

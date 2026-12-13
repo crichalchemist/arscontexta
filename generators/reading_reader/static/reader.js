@@ -440,6 +440,34 @@
     return focusResult.state === "automatic" ? { ...focusResult, mode: "automatic" } : null;
   }
 
+  // What a pause anchors to, mapped at the pause itself rather than at the last screen
+  // update, which can be a word behind. A passage the user picked wins. Otherwise the
+  // spoken word anchors it; between words of a confirmed passage, the passage does.
+  function selectionAtPause(options) {
+    const { selectedState, ...timing } = options;
+    if (selectedState && selectedState.mode === "manual") return selectedState;
+    const word = playbackSelection(mapTimeToFocus(timing));
+    if (word) return word;
+    const passage = mapPlaybackTime(timing);
+    if (passage.state === "automatic") return { ...passage, mode: "automatic", focus: null };
+    if (passage.state === "uncertain") return { ...passage, mode: "uncertain" };
+    return null;
+  }
+
+  // A paragraph click picks that passage; clicking the picked one again gives the page
+  // back to the audio.
+  function toggleManualSelection(selectedState, paragraph) {
+    const passage = selectedState && selectedState.mode === "manual" && selectedState.passage;
+    if (
+      passage &&
+      passage.sectionId === paragraph.sectionId &&
+      passage.paragraphIndex === paragraph.paragraphIndex
+    ) {
+      return null;
+    }
+    return selectManualPassage(selectedState, paragraph);
+  }
+
   function selectManualPassage(state, paragraph, timeRange) {
     if (!paragraph || typeof paragraph.text !== "string") {
       throw new Error("Select a source paragraph before manual capture.");
@@ -512,7 +540,9 @@
     if (!Number.isFinite(audioPosition) || audioPosition < 0) {
       throw new Error("Audio position is unavailable.");
     }
-    if (state.mode === "automatic") {
+    // A word anchor must still hold at the capture position. A passage-level anchor (no
+    // word, between words of a confirmed passage) is bounded by the passage range below.
+    if (state.mode === "automatic" && state.focus !== null) {
       const anchor = state.focus;
       if (
         !anchor ||
@@ -665,6 +695,8 @@
       sessionLabel: document.getElementById("session-label"),
       currentPassage: document.getElementById("current-passage"),
       mode: document.getElementById("mode"),
+      followAudio: document.getElementById("follow-audio"),
+      discardThought: document.getElementById("discard-thought"),
     };
     let book;
     let sidecar = null;
@@ -678,6 +710,8 @@
     let captureState = null;
     let activeSection = 0;
     let typingStarted = false;
+    // Whether the audio was playing when capture paused it, so leaving capture resumes it.
+    let resumeAfterCapture = false;
     let lastFocusResult = {
       state: "manual",
       mode: "manual",
@@ -862,10 +896,14 @@
           selectedState.passage.paragraphIndex === paragraph.paragraphIndex,
         ));
         button.addEventListener("click", () => {
-          selectedState = selectManualPassage(selectedState, paragraph);
+          selectedState = toggleManualSelection(selectedState, paragraph);
           captureState = null;
           elements.rangeStart.value = "";
           elements.rangeEnd.value = "";
+          if (!selectedState) {
+            followAudio();
+            return;
+          }
           renderFocus({
             mode: "manual",
             state: "manual",
@@ -877,6 +915,82 @@
         });
         elements.paragraphs.append(button);
       }
+      elements.followAudio.hidden = !(book && selectedState && selectedState.mode === "manual");
+    }
+
+    function followAudio() {
+      selectedState = null;
+      captureState = null;
+      say("Following the audio again.", "info");
+      renderParagraphs();
+      acceptMappedTime();
+    }
+
+    const draftKey = () => `arscontexta-reader-draft:${bookPath}|${audioPath}`;
+
+    // F43: keep the draft and its anchor for this book and audio until saved or discarded,
+    // so a reload or crash does not lose a thought.
+    function storeDraft() {
+      try {
+        if (!elements.thought.value.trim()) {
+          globalThis.sessionStorage.removeItem(draftKey());
+        } else {
+          globalThis.sessionStorage.setItem(draftKey(), JSON.stringify({
+            text: elements.thought.value,
+            capture: captureState,
+          }));
+        }
+      } catch (error) {
+        say(`Couldn't keep a backup of this draft: ${error.message}`, "warning");
+      }
+    }
+
+    function restoreDraft() {
+      let saved = null;
+      try {
+        saved = JSON.parse(globalThis.sessionStorage.getItem(draftKey()) || "null");
+      } catch (error) {
+        say(`Couldn't read the backed-up draft: ${error.message}`, "warning");
+        return;
+      }
+      if (!saved || typeof saved.text !== "string" || !saved.text.trim()) return;
+      elements.thought.value = saved.text;
+      if (saved.capture && saved.capture.passage) {
+        captureState = saved.capture;
+        selectedState = captureState;
+        typingStarted = true;
+        elements.discardThought.hidden = false;
+        updateProvenance(captureState, captureState.capturePosition);
+      }
+      elements.saveThought.disabled = !captureState;
+      say(captureState
+        ? "Restored your unsaved thought and the passage it was anchored to."
+        : "Restored your unsaved thought. Select a passage to anchor it.", "info");
+    }
+
+    // F5: leave capture without saving. Resumes the audio only if capture paused it.
+    function releaseCapture(resume) {
+      typingStarted = false;
+      captureState = null;
+      if (selectedState && selectedState.mode !== "manual") selectedState = null;
+      elements.discardThought.hidden = true;
+      elements.saveThought.disabled = true;
+      if (resume && resumeAfterCapture) {
+        elements.audio.play().catch((error) => {
+          say(`Couldn't resume playback: ${error.message}`, "warning");
+        });
+      }
+      resumeAfterCapture = false;
+      acceptMappedTime();
+    }
+
+    function discardThought() {
+      const resumed = resumeAfterCapture;
+      elements.thought.value = "";
+      storeDraft();
+      elements.thought.blur();
+      releaseCapture(true);
+      say(resumed ? "Thought discarded; playback resumed." : "Thought discarded.", "info");
     }
 
     function acceptMappedTime() {
@@ -951,9 +1065,21 @@
 
     function startTypingCapture() {
       if (typingStarted) return;
+      resumeAfterCapture = !elements.audio.paused;
       elements.audio.pause();
       typingStarted = true;
+      elements.discardThought.hidden = false;
       const currentTime = elements.audio.currentTime || 0;
+      if (book) {
+        selectedState = selectionAtPause({
+          time: currentTime,
+          book,
+          sidecar,
+          alignmentStatus,
+          prepared: preparedAlignment,
+          selectedState,
+        });
+      }
       if (!selectedState || selectedState.mode === "uncertain") {
         captureState = null;
         say("Playback paused. Select a passage manually and confirm its time range.", "warning");
@@ -972,18 +1098,26 @@
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      alignRun += 1;
       try {
-        bookPath = elements.bookPath.value.trim();
-        audioPath = elements.audioPath.value.trim();
-        if (!bookPath.toLowerCase().endsWith(".md")) throw new Error("Book path must end in .md.");
-        if (!audioPath.toLowerCase().endsWith(".mp3")) throw new Error("Audio path must end in .mp3.");
+        const nextBookPath = elements.bookPath.value.trim();
+        const nextAudioPath = elements.audioPath.value.trim();
+        if (!nextBookPath.toLowerCase().endsWith(".md")) throw new Error("Book path must end in .md.");
+        if (!nextAudioPath.toLowerCase().endsWith(".mp3")) throw new Error("Audio path must end in .mp3.");
         const session = await request("/api/session");
         token = (await session.json()).token;
-        const response = await request(`/api/book?path=${encodeURIComponent(bookPath)}`);
+        const response = await request(`/api/book?path=${encodeURIComponent(nextBookPath)}`);
         const payload = await response.json();
-        book = parseBook(payload.text);
-        if (!book.sections.length) throw new Error("No Markdown sections were found.");
+        const nextBook = parseBook(payload.text);
+        if (!nextBook.sections.length) throw new Error("No Markdown sections were found.");
+        // Commit only now: a failed load leaves the open book, its paths and any running
+        // build untouched, so later thoughts are never filed under a path that never loaded.
+        alignRun += 1;
+        bookPath = nextBookPath;
+        audioPath = nextAudioPath;
+        book = nextBook;
+        elements.thought.value = "";
+        elements.discardThought.hidden = true;
+        resumeAfterCapture = false;
         sidecar = null;
         alignmentStatus = "unavailable";
         const loadRun = alignRun;
@@ -1006,6 +1140,7 @@
         renderSections();
         renderParagraphs();
         acceptMappedTime();
+        restoreDraft();
         if (resume) followBuild(loadRun);
       } catch (error) {
         say(error.message, "error");
@@ -1034,6 +1169,29 @@
     elements.thought.addEventListener("focus", startTypingCapture);
     elements.thought.addEventListener("input", () => {
       elements.saveThought.disabled = !elements.thought.value.trim() || !captureState;
+      if (book) storeDraft();
+    });
+    elements.discardThought.addEventListener("click", discardThought);
+    elements.followAudio.addEventListener("click", followAudio);
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !book) return;
+      if (typingStarted) {
+        if (elements.thought.value.trim()) {
+          say("Your thought is kept. Use Discard and resume to drop it.", "info");
+        } else {
+          discardThought();
+        }
+      } else if (selectedState && selectedState.mode === "manual") {
+        followAudio();
+      }
+    });
+    // Pressing play with an empty thought box means the pause was not for a thought.
+    elements.audio.addEventListener("play", () => {
+      if (typingStarted && !elements.thought.value.trim()) releaseCapture(false);
+    });
+    elements.audio.addEventListener("error", () => {
+      if (!elements.audio.getAttribute("src")) return;
+      say(`Couldn't load the audio at ${audioPath}. Check the path and that the file is an MP3.`, "error");
     });
 
     elements.confirmRange.addEventListener("click", () => {
@@ -1084,8 +1242,11 @@
           body: JSON.stringify(payload),
         });
         elements.thought.value = "";
+        storeDraft();
         captureState = null;
         typingStarted = false;
+        resumeAfterCapture = false;
+        elements.discardThought.hidden = true;
         elements.thought.blur();
         elements.saveThought.disabled = true;
         say("Thought saved as its own annotation record.", "success");
@@ -1116,6 +1277,8 @@
     prepareAlignment,
     watchBuild,
     selectManualPassage,
+    selectionAtPause,
+    toggleManualSelection,
     validSidecar,
   };
 });

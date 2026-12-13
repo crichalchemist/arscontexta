@@ -17,6 +17,8 @@ const {
   watchBuild,
   prepareAlignment,
   selectManualPassage,
+  selectionAtPause,
+  toggleManualSelection,
 } = require("../static/reader.js");
 
 const markdown = [
@@ -616,4 +618,68 @@ test("a passage the user picks still stops playback from moving the page", () =>
   const picked = selectManualPassage(null, book.sections[0].paragraphs[0]);
   assert.equal(followsPlayback(picked, false), false);
   assert.equal(followsPlayback(null, true), false);
+});
+
+function riverAlignment() {
+  return sidecar([
+    anchor("Opening", 0, "The", 8.2, 8.5),
+    anchor("Opening", 0, "quiet", 8.5, 8.9),
+    anchor("Opening", 0, "river", 8.9, 9.1),
+    anchor("Opening", 0, "bends", 9.3, 9.5),
+    anchor("Opening", 0, "east", 9.5, 9.8),
+  ]);
+}
+
+function pauseAt(time, selectedState, alignment = riverAlignment()) {
+  const book = parseBook(markdown);
+  return selectionAtPause({
+    time,
+    book,
+    sidecar: alignment,
+    alignmentStatus: "current",
+    prepared: prepareAlignment(book, alignment),
+    selectedState,
+  });
+}
+
+test("a pause a moment after the last screen update still captures the word being spoken", () => {
+  const book = parseBook(markdown);
+  const alignment = riverAlignment();
+  // The page last updated during "quiet"; the listener pauses during "river".
+  const lastTick = playbackSelection(mapTimeToFocus({
+    time: 8.6, book, sidecar: alignment, alignmentStatus: "current", prepared: prepareAlignment(book, alignment),
+  }));
+  assert.throws(() => beginCapture(lastTick, 8.95), /confirmed anchor window/i);
+
+  const capture = beginCapture(pauseAt(8.95, lastTick), 8.95);
+  assert.equal(capture.mode, "automatic");
+  assert.equal(capture.focus.text, "river");
+  assert.equal(capture.passage.text, "The quiet river bends east.");
+});
+
+test("a pause between two words of a confirmed passage still captures that passage", () => {
+  const selection = pauseAt(9.2, null);
+  assert.equal(selection.mode, "automatic");
+  assert.equal(selection.focus, null);
+  const capture = beginCapture(selection, 9.2);
+  assert.equal(capture.passage.text, "The quiet river bends east.");
+  assert.equal(capture.capturePosition, 9.2);
+  assert.throws(() => beginCapture(selection, 12), /within the confirmed passage range/i);
+});
+
+test("a pause outside any confirmed passage captures nothing, and a passage the user picked is kept", () => {
+  assert.equal(pauseAt(2, null), null);
+  const book = parseBook(markdown);
+  const picked = selectManualPassage(null, book.chapters[0].paragraphs[1]);
+  assert.equal(pauseAt(9.2, picked), picked);
+});
+
+test("clicking the picked paragraph again hands the page back to the audio", () => {
+  const book = parseBook(markdown);
+  const [first, second] = book.chapters[0].paragraphs;
+  const picked = toggleManualSelection(null, first);
+  assert.equal(picked.mode, "manual");
+  assert.equal(picked.passage.text, first.text);
+  assert.equal(toggleManualSelection(picked, first), null);
+  assert.equal(toggleManualSelection(picked, second).passage.text, second.text);
 });
