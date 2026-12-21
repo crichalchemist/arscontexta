@@ -159,7 +159,8 @@ primitive 2 for the opposite reason: it has no wiki links yet, and the check rep
 notes directory containing none. Neither is this repo failing; both are the validator describing
 the vault it was handed.
 
-**"Green" means all thirty-four CI steps ran and passed** — not that the previously-red step turned.
+**"Green" means all thirty-seven CI steps ran and passed in both cells** — Linux and macOS, each
+skipping only the other platform's install steps — not that the previously-red step turned.
 Verify per-step; a skipped step is not a passing step:
 
 ```bash
@@ -369,8 +370,9 @@ time. This paragraph read "Branch from `main`" until 2026-08-25 — true through
 from #19 onward, by which point every merged PR had targeted `develop`. The guidance was
 describing a convention the repository had already left.
 
-All thirty-four CI steps must pass. State in the PR what is **not** claimed —
-deferred items belong in the description so a reviewer meets them as decisions, not omissions.
+All thirty-seven CI steps must pass, in both the Linux and the macOS cell. State in the PR what is
+**not** claimed — deferred items belong in the description so a reviewer meets them as decisions,
+not omissions.
 
 ---
 

@@ -69,7 +69,7 @@ phrasing does not protect a synonym, and prose is where the synonyms live. Re-de
 
 ```bash
 ls reference/check-*.sh reference/test/*.test.sh reference/validate-kernel.sh | wc -l   # 20
-grep -c '^      - ' .github/workflows/checks.yml                                        # 34
+grep -c '^      - ' .github/workflows/checks.yml                                        # 37
 git show main:.github/workflows/checks.yml | grep -c '^      - '                        # NO NUMERAL
 ```
 
@@ -100,7 +100,7 @@ Counting the CI steps takes the same care: `grep -c '^      - name:'` returns on
 count, because `actions/checkout` carries no `name:`. Count step *items* (`^      - `), not names:
 
 ```bash
-grep -c '^      - ' .github/workflows/checks.yml                      # 34, this tree
+grep -c '^      - ' .github/workflows/checks.yml                      # 37, this tree
 git show main:.github/workflows/checks.yml | grep -c '^      - '      # NO NUMERAL — read it,
                                                                       # do not re-mint it. This
                                                                       # line carried one through
