@@ -17,8 +17,9 @@
   `#!/usr/bin/env bash`, so its documented `./reference/validate-kernel.sh` invocation reaches 3.2
   on a stock `PATH`. Each fails `bash -n` with exit 2 on a `case … ;;` inside a `$(…)` command
   substitution; the same `case` outside `$(…)` parses. Run directly, each exits 2, but behind a
-  pipe the run reads rc 0. Linux CI runs bash 5, so the failure is local-only. On this machine
-  bash 5 is `/opt/local/bin/bash` (MacPorts). Run the dual-shell suites under `zsh` too.
+  pipe the run reads rc 0. Both CI cells run bash 5 (the macOS cell installs Homebrew bash and
+  asserts it), so the failure is local-only. On this machine bash 5 is `/opt/local/bin/bash`
+  (MacPorts). Run the dual-shell suites under `zsh` too.
 - **Bound a run with `gtimeout`, never `timeout`.** GNU coreutils installs prefixed on macOS, so
   bare `timeout` does not exist and the command exits 127. Give `check-doc-claims.sh` at least 600s:
   it executes every suite it pins a total for.

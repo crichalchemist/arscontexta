@@ -5,10 +5,11 @@
 # of these functions anywhere.
 #
 # THAT SENTENCE IS NOW ENFORCED FOR THIS LIBRARY, AND STILL IS NOT FOR THE LINK
-# ONE — do not read the two as equivalent. check-portability.sh runs seven checks
+# ONE — do not read the two as equivalent. check-portability.sh runs eight checks
 # — PCRE grep, wiki-link capture using negated classes, PCRE via ripgrep, the
 # frozen skill-blocks manifest, AGENTS.md being a symlink, interpolated wiki-link
-# matchers, and (check 7) hand-rolled frontmatter parsing outside this file.
+# matchers, (check 7) hand-rolled frontmatter parsing outside this file, and
+# (check 8) stray backslash escapes in grep patterns.
 #
 # WHAT CHECK 7 ACTUALLY COVERS, stated narrowly because the previous version of
 # this paragraph was a claim nobody had verified and it was false for months: it

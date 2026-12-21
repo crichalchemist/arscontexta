@@ -481,7 +481,7 @@ If >= 5, skip reweave flagging.
 After updating Core Ideas, count the links:
 
 ```bash
-grep -c '^\- \[\[' "{vocabulary.notes}/[moc-name].md"
+grep -c '^- \[\[' "{vocabulary.notes}/[moc-name].md"
 ```
 
 If approaching the split threshold (configurable, default ~40): note in output "{vocabulary.topic_map} approaching split threshold (N links)"

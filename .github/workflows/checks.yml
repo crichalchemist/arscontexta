@@ -11,7 +11,22 @@ on:
 
 jobs:
   portability:
-    runs-on: ubuntu-latest
+    # Two userlands, ONE step list. ubuntu-latest is GNU-family (uutils coreutils
+    # on 26.04, with GNU grep, sed and findutils); macos-latest is BSD (grep, sed,
+    # awk, find, stat, date). Until 2026-12-20 only Linux ran here, so nothing
+    # executed these gates on BSD tools at all. A matrix rather than a second job
+    # because a second job's step list drifts: a step added here now runs on both.
+    #
+    # What NEITHER cell sees: upstream GNU grep's stderr warnings. Debian patches
+    # them out and BSD grep never had them, which is why the portability guard's
+    # check 8 scans for stray escapes instead of relying on a run to show one.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # One failing OS must not cancel the other: each cell is evidence for a
+      # separate platform claim (reading-reader.yml carries the same reasoning).
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
     # Measured over the last 11 completed runs: the job finishes in about two
     # minutes and its slowest step, the apt install below, takes 9-20s. On
     # 2026-08-18 a pull_request run wedged inside that step for over three hours
@@ -20,7 +35,10 @@ jobs:
     # six hours instead of failing — a run that neither passes nor fails, which
     # is indistinguishable from one still working. This bounds the damage. It
     # does not make the step reliable; that is not something this repo controls.
-    timeout-minutes: 20
+    # The macOS bound is PROVISIONAL and unmeasured: process creation is slower
+    # there and the doc-claims step re-runs every suite, so it gets twice the
+    # Linux bound until real runs say otherwise.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 40 || 20 }}
     steps:
       # fetch-depth: 0 is REQUIRED by the placeholder gate below and is not a
       # preference. The default is depth 1, under which `git merge-base` cannot
@@ -42,7 +60,46 @@ jobs:
       # own unattended-upgrades, which apt waits on with no bound at all. A
       # bounded wait fails the step; an unbounded one wedges the whole job.
       - name: Install ripgrep, zsh, jq and bc
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y -o DPkg::Lock::Timeout=120 ripgrep zsh jq bc
+      # macOS ships zsh and bc, but its /bin/bash is 3.2, which cannot parse four
+      # of the gates (a `case` inside `$(…)`; see .claude/CLAUDE.md), so Homebrew
+      # bash goes first on PATH. PyYAML: queue_edit.py imports yaml and every YAML
+      # queue fence calls it. Ubuntu's image carries python3-yaml; Homebrew's
+      # python does not, so the interpreter comes from setup-python, the pattern
+      # reading-reader.yml already uses on macOS.
+      - uses: actions/setup-python@v5
+        if: runner.os == 'macOS'
+        with:
+          python-version: "3.x"
+      - name: Install bash 5, ripgrep, jq and PyYAML (macOS)
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          brew install bash ripgrep jq
+          python3 -m pip install "PyYAML>=6.0,<7"
+      # A green cell is evidence about a userland only if that userland ran. This
+      # asserts the one each cell claims (BSD sed and stat on macOS, GNU sed on
+      # Linux), plus the two preconditions whose absence would fail gates on
+      # harness shape rather than on the code: bash >= 4 first on PATH, and a
+      # python3 that imports yaml. Homebrew coreutils' gnubin on PATH, or a
+      # missing brew bash, would otherwise turn the macOS cell into a second
+      # Linux cell or a wall of parse errors.
+      - name: Userland matches the cell (positive control)
+        run: |
+          set -u
+          v=$(bash -c 'echo "${BASH_VERSINFO[0]}"')
+          [ "$v" -ge 4 ] || { echo "bash on PATH is $(bash --version | head -1): the gates need bash >= 4"; exit 1; }
+          python3 -c 'import yaml' || { echo "python3 cannot import yaml: every YAML queue fence would fail"; exit 1; }
+          if [ "$RUNNER_OS" = macOS ]; then
+            if sed --version >/dev/null 2>&1; then echo "sed is GNU ($(command -v sed)): this cell would not test BSD sed"; exit 1; fi
+            stat -f %m . >/dev/null || { echo "stat rejects BSD -f: this cell would not test BSD stat"; exit 1; }
+          else
+            sed --version >/dev/null 2>&1 || { echo "sed is not GNU ($(command -v sed)): this cell would not test GNU sed"; exit 1; }
+          fi
+          echo "userland OK: $RUNNER_OS; bash $(bash -c 'echo "$BASH_VERSION"'); $(grep --version 2>&1 | head -1)"
       - name: Portability guard
         run: bash reference/check-portability.sh
       # Checks the CHECKOUT, not the packaged plugin -- see the script's banner,

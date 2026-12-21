@@ -2,7 +2,7 @@
 name: architect
 description: Research-backed evolution advice for your knowledge system. Analyzes health reports, friction patterns, and derivation history to propose specific changes with research justification. Never auto-implements — proposals require your approval.
 version: "1.0"
-generated_from: "arscontexta-0.11.0"
+generated_from: "arscontexta-0.11.1"
 user-invocable: true
 allowed-tools: Read, Write, Edit, Grep, Glob, Bash, mcp__qmd__query, mcp__qmd__get, mcp__qmd__multi_get
 argument-hint: "[optional: specific area to focus on, e.g. 'schema', 'processing', 'MOC structure']"
@@ -232,7 +232,7 @@ INBOX_COUNT=$(ls -1 {vocabulary.inbox}/ 2>/dev/null | wc -l | tr -d ' ')
 
 # MOC sizes
 find "{vocabulary.notes}" -type f -name '*.md' -exec grep -l '^type: moc' {} + 2>/dev/null | while read -r moc; do
-  COUNT=$(grep -c '^\- \[\[' "$moc" 2>/dev/null)
+  COUNT=$(grep -c '^- \[\[' "$moc" 2>/dev/null)
   echo "MOC: $(basename "$moc" .md) = $COUNT notes"
 done
 

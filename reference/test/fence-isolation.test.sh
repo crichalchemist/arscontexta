@@ -348,6 +348,17 @@ VAULT_FULL="$WORK/vault-full"
 VAULT_HOLLOW="$WORK/vault-hollow"
 build_fixture "$VAULT_HOLLOW" hollow || { echo "harness: cannot build hollow fixture" >&2; exit 1; }
 
+# A pristine full fixture, built ONCE and copied wherever a fence needs a fresh
+# one. A build from scratch runs ~16 processes (git init among them); the copy runs
+# 2, and the reset is paid twice per fence. The template itself is never handed to
+# a fence, so no run can leave a mark on it, and plain `cp -R` (no -p) gives every
+# copy fresh mtimes, the same as a build would.
+VAULT_TMPL="$WORK/vault-template"
+build_fixture "$VAULT_TMPL" full || { echo "harness: cannot build full fixture template" >&2; exit 1; }
+fresh_full() {                      # fresh_full — reset $VAULT_FULL to a copy of the template
+  rm -rf "$VAULT_FULL" && cp -R "$VAULT_TMPL" "$VAULT_FULL"
+}
+
 # Assertion F runs ONCE, here, against its own build of the full fixture. It is not
 # per-fence, and the fence loop rebuilds VAULT_FULL on every iteration, so running it
 # there would repeat the same check ~72 times and report the last one.
@@ -706,12 +717,20 @@ unset unmapped
 # loudest possible instance of the silence this branch exists to remove, so a
 # stuck fence must come back as a reportable status instead. `timeout(1)` is GNU
 # coreutils — present on the CI image, absent from a stock macOS — so the wait
-# is built from a status sentinel and a polled deadline instead.
+# is built from a watchdog instead: a background sleep that kills the fence only
+# if it is still running at the deadline.
+#
+# WHY A WATCHDOG AND NOT A POLLED DEADLINE. This used to poll a status file every
+# 0.1s. The first poll always lands before a just-forked fence can finish, so every
+# run paid at least one full tick plus a `sleep` exec — about 200 runs per shell,
+# a floor of 20s+ before any fence did work. Waiting on the fence directly returns
+# the moment it exits.
 FENCE_TIMEOUT=20                    # seconds; the fixture is tiny
-RCF="$WORK/fence.rc"
-PIDF="$WORK/fence.pid"
+TOF="$WORK/fence.timedout"
 run_fence() {                       # run_fence <script> <vault> <outfile>
-  rm -f "$RCF" "$PIDF"
+  rm -f "$TOF"
+  # `exec`, so $! IS the fence's own shell: the watchdog's kill must reach the
+  # fence, not a wrapper subshell that would die while the fence kept running.
   ( cd "$2" || exit 125
     # ARGUMENTS is the invocation argument a user-invocable skill is called with.
     # The fixture models a healthy VAULT; without this it did not model a healthy
@@ -723,23 +742,20 @@ run_fence() {                       # run_fence <script> <vault> <outfile>
     # rather than skipped. The empty-$ARGUMENTS path is deliberately NOT tested
     # here; it is verified directly (see the plan's Task 3 notes).
     CLAUDE_PROJECT_DIR="$2" ARGUMENTS="inbox/raw-capture.md" \
-      "$SELF" "$1" > "$3" 2> "$3.err" < /dev/null &
-    ip=$!; printf '%s\n' "$ip" > "$PIDF"; wait "$ip"; printf '%s\n' "$?" > "$RCF" ) &
-  outer=$!
-  ticks=0
-  while [ ! -f "$RCF" ]; do
-    if [ "$ticks" -ge $((FENCE_TIMEOUT * 10)) ]; then
-      [ -f "$PIDF" ] && kill -9 "$(cat "$PIDF")" 2>/dev/null
-      kill -9 "$outer" 2>/dev/null
-      wait "$outer" 2>/dev/null
-      return 124
-    fi
-    sleep 0.1
-    ticks=$((ticks+1))
-  done
-  wait "$outer" 2>/dev/null
-  rc=$(cat "$RCF")
-  return "${rc:-125}"
+      exec "$SELF" "$1" > "$3" 2> "$3.err" < /dev/null ) &
+  fp=$!
+  # The watchdog. When the fence finishes first it is sent TERM, and its trap
+  # kills its own sleep, so no sleep outlives the run. The sentinel file, not
+  # the fence's status, says it fired: a fence may exit 137 on its own.
+  ( trap 'kill "$sp" 2>/dev/null; exit 0' TERM
+    sleep "$FENCE_TIMEOUT" & sp=$!
+    wait "$sp" || exit 0
+    : > "$TOF"; kill -9 "$fp" 2>/dev/null ) &
+  wp=$!
+  wait "$fp" 2>/dev/null; rc=$?
+  kill "$wp" 2>/dev/null; wait "$wp" 2>/dev/null
+  [ -f "$TOF" ] && return 124
+  return "$rc"
 }
 
 has_digit() {                       # has_digit <file>
@@ -941,7 +957,7 @@ for raw in $(printf '%s\n' "$FENCE_FILES"); do
   # `… 2>/dev/null` has hidden its own stderr, so its rc 1 is indistinguishable
   # here from a clean no-match. skill-sources/graph fences 4 and 5 are exactly
   # that shape and H cannot see them. U can.
-  build_fixture "$VAULT_FULL" full || { echo "harness: fixture build failed" >&2; exit 1; }
+  fresh_full || { echo "harness: fixture reset failed" >&2; exit 1; }
   run_fence "$script" "$VAULT_FULL" "$WORK/out/$base.full"
   rc_full=$?
   if [ "$rc_full" -ne 0 ]; then
@@ -989,7 +1005,7 @@ for raw in $(printf '%s\n' "$FENCE_FILES"); do
   # in skills/health exit 1 because their `rg` found nothing, with or without
   # `set -u`, and counting those would have made this look like a
   # false-positive generator (16 of 72) when the real signal is far narrower.
-  build_fixture "$VAULT_FULL" full || { echo "harness: fixture build failed" >&2; exit 1; }
+  fresh_full || { echo "harness: fixture reset failed" >&2; exit 1; }
   run_fence "$setu" "$VAULT_FULL" "$WORK/out/$base.setu"
   rc_setu=$?
   [ "$rc_setu" -ne 0 ] && printf '  %s — rc %s\n' "$label" "$rc_setu" >> "$SETU_LOG"

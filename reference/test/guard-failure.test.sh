@@ -549,5 +549,27 @@ eq "interp: D19 guard green on the real repo through the new delimiter" "0" "$RE
 eq "interp: D19 real repo — both allowlisted files accounted for" "yes" \
    "$(printf '%s' "$REPO_OUT" | grep -q 'across 2 allowlisted file(s), all accounted for' && echo yes || echo no)"
 
+# --- check 8: stray backslash escapes in grep patterns -------------------------
+# BSD grep and Debian's GNU grep are both silent about `\-`, so neither CI cell can
+# show this defect by running a fence; only the scan can. The first pair is the
+# defect itself, the reflect MOC count that failed fence isolation under upstream
+# GNU grep 3.12. The exemption and the portable spellings are judged on check 8's
+# own line, not on rc: a skill-blocks/ directory without its manifest trips check 4.
+P8='PASS no stray backslash escapes in grep patterns'
+S=$(mkroot); mkdir -p "$S/skill-sources/demo"
+printf '%s\n' "grep -c '^\\- \\[\\[' notes/moc.md" > "$S/skill-sources/demo/SKILL.md"
+eq "check 8: a stray \\- in a shipped grep pattern fails the guard" "1" "$(rc_of "$S")"
+eq "check 8: and names the file" "yes" \
+   "$(out_of "$S" | grep -q 'skill-sources/demo/SKILL.md' && echo yes || echo no)"
+S=$(mkroot); mkdir -p "$S/platforms/shared/skill-blocks"
+printf '%s\n' "grep -c '^\\- \\[\\[' notes/moc.md" > "$S/platforms/shared/skill-blocks/reflect.md"
+eq "check 8: the frozen skill-blocks copy is exempt" "yes" \
+   "$(out_of "$S" | grep -qF "$P8" && echo yes || echo no)"
+S=$(mkroot); mkdir -p "$S/skill-sources/demo"
+printf '%s\n' "grep -c '^- \\[\\[' notes/moc.md" "grep -c -e '-lt 2 \\]' f" "grep -E '\\.md\$' f" \
+  > "$S/skill-sources/demo/SKILL.md"
+eq "check 8: the portable spellings (no escape, -e, an escaped metachar) pass" "yes" \
+   "$(out_of "$S" | grep -qF "$P8" && echo yes || echo no)"
+
 printf '\npassed=%s failed=%s\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]
