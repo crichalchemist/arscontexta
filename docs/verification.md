@@ -77,7 +77,7 @@ write fails at run time.
 
 ```bash
 /usr/bin/grep -n 'QUEUE_EDIT_VERSION=' reference/lib/queue-edit.sh                       # 2
-/usr/bin/grep -rc '\-lt 2 \]' skill-sources/ | /usr/bin/grep -v ':0'                      # 3,1,1,1,1,1 = 8
+/usr/bin/grep -rc -e '-lt 2 \]' skill-sources/ | /usr/bin/grep -v ':0'                   # 3,1,1,1,1,1 = 8
 /usr/bin/grep -n 'FLOOR IS PER-LIBRARY' skills/health/SKILL.md                            # the superseding comment
 /usr/bin/grep -c 'queue_edit\.py' skills/health/SKILL.md                                  # non-zero: the companion check
 ```

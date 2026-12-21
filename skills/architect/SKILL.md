@@ -232,7 +232,7 @@ INBOX_COUNT=$(ls -1 {vocabulary.inbox}/ 2>/dev/null | wc -l | tr -d ' ')
 
 # MOC sizes
 find "{vocabulary.notes}" -type f -name '*.md' -exec grep -l '^type: moc' {} + 2>/dev/null | while read -r moc; do
-  COUNT=$(grep -c '^\- \[\[' "$moc" 2>/dev/null)
+  COUNT=$(grep -c '^- \[\[' "$moc" 2>/dev/null)
   echo "MOC: $(basename "$moc" .md) = $COUNT notes"
 done
 

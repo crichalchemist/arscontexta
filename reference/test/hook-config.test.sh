@@ -532,8 +532,8 @@ eq "template: guard runs BEFORE the frontmatter exit 0"  "yes" \
 # added in the same commit that fixed a false coverage claim. Extract the
 # numbers from each side and compare the values; do not test one side for a
 # literal, which is what made the first version vacuous.
-hook_floor=$(/usr/bin/grep -oE '\-gt [0-9]+' "$SRC/write-validate.sh" | head -1 | tr -dc '0-9')
-tpl_floor=$(/usr/bin/grep -oE '\-gt [0-9]+' "$TPL"                    | head -1 | tr -dc '0-9')
+hook_floor=$(/usr/bin/grep -oE -e '-gt [0-9]+' "$SRC/write-validate.sh" | head -1 | tr -dc '0-9')
+tpl_floor=$(/usr/bin/grep -oE -e '-gt [0-9]+' "$TPL"                    | head -1 | tr -dc '0-9')
 eq "template: both floors were extracted"                "yes" \
    "$([ -n "$hook_floor" ] && [ -n "$tpl_floor" ] && echo yes || echo no)"
 eq "template: floor matches the plugin hook"             "$hook_floor" "$tpl_floor"
