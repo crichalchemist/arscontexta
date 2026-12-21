@@ -1,0 +1,58 @@
+name: release
+
+# A release is a merge of develop into main (CONTRIBUTING.md, Releases). Two steps
+# of it were remembered by hand: moving the version, and tagging the result.
+# Separate from checks.yml because these apply to main only, and because one of
+# them needs write access that no gate should have. Both jobs name this repository:
+# main is also what gets offered upstream, whose release policy is not ours to set.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  version-raised:
+    if: github.event_name == 'pull_request' && github.repository == 'crichalchemist/arscontexta'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Full history, so origin/main exists to compare with. At the default depth
+      # of 1 it does not, and --ahead-of exits 2 rather than guessing.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Version is higher than main's
+        run: bash scripts/bump-version.sh --ahead-of origin/main
+
+  tag:
+    if: github.event_name == 'push' && github.repository == 'crichalchemist/arscontexta'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      # On the merge commit, where v0.10.0 and v0.11.0 point. Annotated like them,
+      # but NOT signed: the runner has no maintainer key. ls-remote exits 2 for "no such tag" and something else when
+      # it could not ask, and only the first is permission to create one.
+      - name: Tag the version if it has no tag yet
+        run: |
+          bash scripts/bump-version.sh --check
+          version=$(jq -r .version .claude-plugin/plugin.json)
+          tag="v$version"
+          rc=0
+          git ls-remote --exit-code origin "refs/tags/$tag" || rc=$?
+          case "$rc" in
+            0) echo "$tag already exists, nothing to do"; exit 0 ;;
+            2) ;;
+            *) echo "could not list tags on origin (git exit $rc)"; exit 1 ;;
+          esac
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "arscontexta $version"
+          git push origin "refs/tags/$tag"
+          echo "tagged $(git rev-parse --short HEAD) as $tag"

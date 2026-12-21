@@ -4,7 +4,12 @@
 # nobody declared.
 #
 #   bump-version.sh <new-version>   bump declared files, then audit for stragglers
+#   bump-version.sh patch|minor|major
+#                                   the same, computing the next version
 #   bump-version.sh --check         declared files agree with each other
+#   bump-version.sh --ahead-of <ref>
+#                                   this tree's version is higher than <ref>'s
+#                                   (1 = it is not, 2 = could not tell)
 #   bump-version.sh --audit [ver]   scan the repo for a version string outside the
 #                                   declared set (defaults to the current version)
 #
@@ -145,6 +150,52 @@ current_version() {
   done | sort | uniq -c | sort -rn | head -1 | awk '{print $2}'
 }
 
+# Anchored at both ends. Without the $, "1.2.3junk", "1.2.3.4" and "1.2.3-rc1"
+# all passed and were written verbatim into every manifest.
+is_xyz() { printf '%s' "$1" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; }
+
+next_version() {   # next_version patch|minor|major -> X.Y.Z
+  # current_version falls back to the most common value when the files disagree.
+  # Fine for a report, wrong as a base to count from.
+  if ! ( cmd_check ) >/dev/null 2>&1; then
+    echo "error: the declared files disagree, so there is no one version to step from." >&2
+    echo "       Run --check, then bump to an explicit X.Y.Z." >&2
+    return 1
+  fi
+  cur=$(current_version)
+  is_xyz "$cur" || { echo "error: current version '$cur' is not X.Y.Z" >&2; return 1; }
+  printf '%s\n' "$cur" | awk -F. -v step="$1" '
+    step == "major" { print $1+1 ".0.0" }
+    step == "minor" { print $1 "." $2+1 ".0" }
+    step == "patch" { print $1 "." $2 "." $3+1 }'
+}
+
+# Did this release forget its bump? CI asks before a merge into main. Reads the
+# first declared file on both sides; --check is what proves the rest agree with it.
+cmd_ahead_of() {
+  ref="${1:-}"
+  [ -n "$ref" ] || { echo "error: --ahead-of needs a git ref" >&2; exit 2; }
+  vpath=$(jq -r '.files[0].path' "$CONFIG"); field=$(jq -r '.files[0].field' "$CONFIG")
+  mine=$(read_json_field "$REPO_ROOT/$vpath" "$field") || mine=""
+  # `git show` on its own line: in a pipeline its failure would be jq's to report.
+  body=$(git -C "$REPO_ROOT" show "$ref:$vpath") || body=""
+  theirs=$(printf '%s' "$body" | jq -r "$(jq_path "$field")") || theirs=""
+  if ! is_xyz "$mine" || ! is_xyz "$theirs"; then
+    echo "error: cannot compare '$mine' (here) with '$theirs' ($ref) — no conclusion" >&2
+    exit 2
+  fi
+  # Compared as numbers: as text, 0.11.10 sorts below 0.11.9.
+  if printf '%s.%s\n' "$mine" "$theirs" | awk -F. '{
+       for (i = 1; i <= 3; i++) if ($i+0 != $(i+3)+0) exit !($i+0 > $(i+3)+0)
+       exit 1 }'; then
+    echo "version $mine is ahead of $ref ($theirs)"
+  else
+    echo "error: version $mine is not higher than $ref ($theirs)." >&2
+    echo "       Run ./scripts/bump-version.sh patch|minor|major and commit the result." >&2
+    exit 1
+  fi
+}
+
 cmd_check() {
   drift=0
   seen=""
@@ -245,11 +296,11 @@ EOF
 }
 
 cmd_bump() {
-  new="$1"
-  # Anchored at both ends. Without the $, "1.2.3junk", "1.2.3.4" and "1.2.3-rc1"
-  # all passed and were written verbatim into every manifest.
-  printf '%s' "$new" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || {
-    echo "error: '$new' is not X.Y.Z" >&2; exit 1; }
+  case "$1" in
+    patch|minor|major) new=$(next_version "$1") || exit 1 ;;
+    *) new="$1" ;;
+  esac
+  is_xyz "$new" || { echo "error: '$new' is not X.Y.Z" >&2; exit 1; }
   old=$(current_version)
   printf 'Bumping declared files %s -> %s\n' "$old" "$new"
 
@@ -405,8 +456,9 @@ EOF
 case "${1:-}" in
   --check) cmd_check ;;
   --audit) shift; cmd_audit "${1:-}" ;;
+  --ahead-of) shift; cmd_ahead_of "${1:-}" ;;
   --help|-h|"")
-    echo "Usage: bump-version.sh <new-version> | --check | --audit [version]"; exit 0 ;;
+    echo "Usage: bump-version.sh <new-version> | patch | minor | major | --check | --audit [version] | --ahead-of <ref>"; exit 0 ;;
   --*) echo "error: unknown flag '$1'" >&2; exit 1 ;;
   *)   cmd_bump "$1" ;;
 esac
