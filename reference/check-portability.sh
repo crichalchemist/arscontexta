@@ -851,6 +851,45 @@ else
   ok "$fm_total hand-rolled frontmatter parse(s) across $fm_files allowlisted file(s), all accounted for"
 fi
 
+# ---------------------------------------------------------------------------
+# CHECK 8 — stray backslash escapes in grep patterns
+#
+# Upstream GNU grep 3.8+ prints `grep: warning: stray \ before -` to STDERR when a
+# pattern escapes a character that needs no escape: measured on 3.12 for - / : @ #
+# " , % = ! & ~ _ space d n t. BSD grep is silent, and so is Debian/Ubuntu's GNU
+# grep: Debian 3.8-3 added a patch disabling the warning by default (bug #1019724;
+# silent in ubuntu:24.04 and ubuntu:26.04, the CI image). So NEITHER CI cell can see
+# it; it shows where grep is an unpatched upstream build, measured with MacPorts GNU
+# grep 3.12 on PATH (gnubin). It is not cosmetic. A fence whose last command
+# legitimately exits 1 on no match is forgiven by the fence-isolation gate only
+# while its stderr is silent, and skill-sources/reflect's MOC size count failed
+# that gate for exactly this under upstream GNU grep 3.12
+# (2026-12-20). `\d` is worse than noise: BSD reads it as a digit and GNU as a
+# literal `d`, so one pattern matches different lines on the two platforms.
+#
+# The usual reason for `\-` is a pattern that starts with a dash; `grep -e '-x'`
+# says that portably. Single-quoted patterns only: inside double quotes the shell
+# may consume the backslash before grep sees it. platforms/shared/skill-blocks/ is
+# exempt because it is frozen (check 4), generates nothing and is never executed —
+# its reflect copy keeps the old spelling and must not be edited.
+#
+# ${SQ} is braced on purpose: zsh reads `$SQ[...]` as a subscript of SQ.
+echo "8. No stray backslash escapes in grep patterns (upstream GNU grep warns on stderr)"
+SQ="'"
+STRAY_RE="(^|[^a-zA-Z_-])(grep|egrep|zgrep) +[^|;&${SQ}]*${SQ}[^${SQ}]*\\\\[-/:@#\" ,%=!&~_dnt][^${SQ}]*${SQ}"
+if hits=$(scan_or_die "stray-escape scan" -rn --include='*.md' --include='*.sh' --include='*.template' \
+    -E "$STRAY_RE" "${SCAN[@]}"); then
+  hits=$(printf '%s\n' "$hits" | "$GREP" -Ev "$EXEMPT_PATHS" | "$GREP" -v '/platforms/shared/skill-blocks/')
+  if [ -n "$hits" ]; then
+    red "grep pattern escapes a character that needs no escape (upstream GNU grep warns on stderr; \\d is a digit on BSD, a literal d on GNU):"
+    printf '%s\n' "$hits" | sed 's/^/       /'
+  else
+    ok "no stray backslash escapes in grep patterns"
+  fi
+else
+  red "stray-escape scan could not run (see stderr) — cannot conclude anything"
+fi
+
 
 echo
 if [ "$fail" -eq 0 ]; then

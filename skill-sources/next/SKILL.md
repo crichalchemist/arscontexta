@@ -2,7 +2,7 @@
 name: next
 description: Surface the most valuable next action by combining task stack, queue state, inbox pressure, health, and goals. Recommends one specific action with rationale. Triggers on "/next", "what should I do", "what's next".
 version: "1.0"
-generated_from: "arscontexta-0.11.0"
+generated_from: "arscontexta-0.11.1"
 user-invocable: true
 context: fork
 model: sonnet
@@ -325,7 +325,7 @@ SESSION_COUNT=$(grep -rL '^mined: true' ops/sessions/*.md 2>/dev/null | wc -l | 
 
 # Sourced, never re-implemented — a rule enforced by convention, NOT by a gate. This
 # comment used to claim `check-portability.sh` rejects inlined copies; it does not.
-# That script runs seven checks; check 7 detects a line-anchored `^field:` grep used
+# That script runs eight checks; check 7 detects a line-anchored `^field:` grep used
 # to select or count notes (hand-rolled frontmatter parsing), not copied awk parsers
 # or inlined link-extraction. The reason to source the library is the naive
 # `grep -rl "[[$NAME]]"` spelling: it counts links inside fenced blocks, does not

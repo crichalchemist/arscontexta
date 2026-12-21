@@ -28,9 +28,9 @@ bash reference/check-skillevaluator.sh                   # exit 0; 2 = a precond
 bash reference/test/check-doc-claims.test.sh              # bash-only (see the suite's own header); 13/13
 for s in bash zsh; do
   $s reference/test/link-extraction.test.sh              # 101/101
-  $s reference/test/guard-failure.test.sh                # 66/66
+  $s reference/test/guard-failure.test.sh                # 70/70
   $s reference/test/fence-isolation.test.sh              # PASS
-  $s reference/test/bump-version.test.sh                 # 53/53
+  $s reference/test/bump-version.test.sh                 # 67/67
   $s reference/test/kernel-note-dirs.test.sh             # 76/76
   $s reference/test/threshold-namespace.test.sh          # 57/57
   $s reference/test/placeholder-count.test.sh            # 40/40
@@ -77,14 +77,14 @@ write fails at run time.
 
 ```bash
 /usr/bin/grep -n 'QUEUE_EDIT_VERSION=' reference/lib/queue-edit.sh                       # 2
-/usr/bin/grep -rc '\-lt 2 \]' skill-sources/ | /usr/bin/grep -v ':0'                      # 3,1,1,1,1,1 = 8
+/usr/bin/grep -rc -e '-lt 2 \]' skill-sources/ | /usr/bin/grep -v ':0'                   # 3,1,1,1,1,1 = 8
 /usr/bin/grep -n 'FLOOR IS PER-LIBRARY' skills/health/SKILL.md                            # the superseding comment
 /usr/bin/grep -c 'queue_edit\.py' skills/health/SKILL.md                                  # non-zero: the companion check
 ```
 
 | Gate | What only it can catch |
 |---|---|
-| `check-portability.sh` | seven checks: `grep -P`; wiki-link capture that omits the `\|`/`#` terminators; `rg -P`; modification of the frozen `skill-blocks/` manifest; `AGENTS.md` not being a symlink; a wiki-link matcher that interpolates a note name into its pattern (check 6, allowlisted bidirectionally); and a hand-rolled frontmatter parse outside `reference/lib/frontmatter.sh` — a line-anchored `'^field:'` grep used to select notes, which matches the BODY too (check 7, allowlisted bidirectionally, **born red at 72 sites across 26 files** — 72 matching lines carrying 72 field references across 17 distinct names, three quantities the check's own header decomposes with a re-derive command that uses its detector rather than a looser one, because the first attempt published a command yielding 17 and contradicting the gated 71 — so green means "no NEW one" and never "none exists"). Its first version required a flag between the command and the pattern and so reported **39**, missing `rg '^status: open' dir/` entirely — including a line named as an open instance in `docs/open-divergences.md`. Scope is declared in the check and excludes `methodology/`, whose 87 further sites are illustrative prose inside research claims that neither run nor compose into a vault |
+| `check-portability.sh` | eight checks: `grep -P`; wiki-link capture that omits the `\|`/`#` terminators; `rg -P`; modification of the frozen `skill-blocks/` manifest; `AGENTS.md` not being a symlink; a wiki-link matcher that interpolates a note name into its pattern (check 6, allowlisted bidirectionally); and a hand-rolled frontmatter parse outside `reference/lib/frontmatter.sh` — a line-anchored `'^field:'` grep used to select notes, which matches the BODY too (check 7, allowlisted bidirectionally, **born red at 72 sites across 26 files** — 72 matching lines carrying 72 field references across 17 distinct names, three quantities the check's own header decomposes with a re-derive command that uses its detector rather than a looser one, because the first attempt published a command yielding 17 and contradicting the gated 71 — so green means "no NEW one" and never "none exists"). Its first version required a flag between the command and the pattern and so reported **39**, missing `rg '^status: open' dir/` entirely — including a line named as an open instance in `docs/open-divergences.md`. Scope is declared in the check and excludes `methodology/`, whose 87 further sites are illustrative prose inside research claims that neither run nor compose into a vault. Check 8 catches a `grep` pattern that escapes a character needing no escape (`'^\- '`, `\d`): upstream GNU grep 3.8+ warns on stderr, which turns a fence's forgiven no-match into a failure, while BSD grep and Debian's patched GNU grep stay silent — so neither CI cell can see it by running a fence, and only the scan can |
 | `link-extraction.test.sh` | library behavior, incl. "a failure must never be a number" |
 | `guard-failure.test.sh` | the guard's own failure path |
 | `fence-isolation.test.sh` | a fence reading a variable or sourced function from a **different** fence; (assertion F) a frontmatter parser that reads the body, or ignores the field name it was given; and (assertion M) `mechanically_compare` substituting the installed side as well as the canonical side, which silently launders a real divergence into false agreement — caught via a fixture built on the real `topic_map`/`hub` vocabulary collision, the specific pair that makes symmetric substitution wrong |
@@ -106,7 +106,7 @@ the number it prints is *right* is not checked by anything here.
 
 **Nor does any gate enforce "do not inline the link library's functions."** That row used to claim
 `check-portability.sh` catches inlined copies, and `reference/lib/link-extraction.sh` said the same in
-its header. Both were false — the seven checks are enumerated above and only check 7 looks for an inlined copy, of the FRONTMATTER library and not this one. Check
+its header. Both were false — the eight checks are enumerated above and only check 7 looks for an inlined copy, of the FRONTMATTER library and not this one. Check
 6 is not that gate either, and the distinction is the one divergence 13 draws: it forbids
 *interpolating* a note name into a matcher, while the inlined sites spell `rg -o '\[\[([^\]|#]+)'` and
 interpolate nothing, so they are correctly outside it. The

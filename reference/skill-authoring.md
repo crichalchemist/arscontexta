@@ -126,7 +126,7 @@ its own version constant, and `skills/health` Category 9 checks it. A guard whos
 names a repair that does not perform it is worse than no guard.
 
 **The link-inlining prohibition is still unenforced.** This paragraph used to say
-`check-portability.sh` rejects inlined copies generally. It does not — that script runs seven checks,
+`check-portability.sh` rejects inlined copies generally. It does not — that script runs eight checks,
 and only check 7 detects inlined frontmatter parsing specifically (line-anchored `^field:` grep used
 to select or count notes). It does not catch inlined copies of link-extraction.sh or other
 shared-library logic. The rule against inlining any shared library is real and still binding; for the
