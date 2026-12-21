@@ -434,5 +434,39 @@ eq "text: a JSON failure aborts before text is written" "1" "$(rc_of "$F" 8.8.8)
 eq "text: and the stamp is untouched by the abort"  'generated_from: "arscontexta-v1.6"' "$(cat "$F/mods/alpha/SKILL.md")"
 eq "text: and the README is untouched by the abort" '**v7.7.7** . fixture badge' "$(cat "$F/README.md")"
 
+# --- naming the step instead of the number -------------------------------------
+# The point is that nobody types a version, so a wrong one must be impossible to
+# reach quietly. 7.9.9 is the fixture because every carry is visible: minor and
+# major must zero what is below them, and patch must not roll 9 over into minor.
+ver_of() { jq -r .version "$1/pkg/plugin.json"; }
+for c in "patch 7.9.10" "minor 7.10.0" "major 8.0.0"; do
+  B=$(mkfix 7.9.9); step=${c%% *}
+  eq "$step: exits 0"              "0"          "$(rc_of "$B" "$step")"
+  eq "$step: 7.9.9 -> ${c##* }"    "${c##* }"   "$(ver_of "$B")"
+done
+# Files that disagree have no single version to step from. An explicit number is
+# how drift is repaired, so only the step words refuse.
+B=$(mkfix 7.7.7); printf '{"version": "7.7.8"}\n' > "$B/pkg/plugin.json"
+eq "patch: refuses when the declared files disagree" "1"     "$(rc_of "$B" patch)"
+eq "patch: and leaves the drifted file alone"        "7.7.8" "$(ver_of "$B")"
+eq "an explicit version still repairs drift"         "0"     "$(rc_of "$B" 8.8.8)"
+
+# --- --ahead-of: a release that forgot its bump --------------------------------
+# main keeps 7.9.9 in git; the working tree is what a release would ship.
+B=$(mkfix 7.9.9)
+( cd "$B" && git init -q . && git add -A && git -c user.name=t -c user.email=t@example.invalid \
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm base && git branch base ) >/dev/null || {
+  echo "harness: cannot build the --ahead-of git fixture" >&2; exit 1; }
+eq "ahead-of: the same version is refused"        "1"   "$(rc_of "$B" --ahead-of base)"
+eq "ahead-of: and says how to fix it"             "yes" \
+   "$(out_of "$B" --ahead-of base | grep -q 'patch|minor|major' && echo yes || echo no)"
+rc_of "$B" 7.9.10 >/dev/null
+eq "ahead-of: 7.9.10 beats 7.9.9 (numbers, not text)" "0" "$(rc_of "$B" --ahead-of base)"
+rc_of "$B" 7.8.20 >/dev/null
+eq "ahead-of: a lower minor is refused despite a higher patch" "1" "$(rc_of "$B" --ahead-of base)"
+# An unreadable ref is not a verdict. Exit 1 here would blame the release for a
+# shallow checkout, and exit 0 would wave every release through.
+eq "ahead-of: an unknown ref exits 2, not a verdict" "2" "$(rc_of "$B" --ahead-of no-such-ref)"
+
 printf '\npassed=%s failed=%s\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

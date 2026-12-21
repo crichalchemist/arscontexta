@@ -108,7 +108,7 @@ for s in bash zsh; do
   $s reference/test/link-extraction.test.sh     | tail -1   # expect: passed=101 failed=0
   $s reference/test/guard-failure.test.sh       | tail -1   # expect: passed=70 failed=0
   $s reference/test/fence-isolation.test.sh     | tail -1   # expect: FENCE ISOLATION: PASS
-  $s reference/test/bump-version.test.sh        | tail -1   # expect: passed=53 failed=0
+  $s reference/test/bump-version.test.sh        | tail -1   # expect: passed=67 failed=0
   $s reference/test/kernel-note-dirs.test.sh    | tail -1   # expect: passed=76 failed=0
   $s reference/test/threshold-namespace.test.sh | tail -1   # expect: 57 passed, 0 failed
   $s reference/test/placeholder-count.test.sh   | tail -1   # expect: passed=40 failed=0
@@ -385,7 +385,8 @@ manifests advanced six times.
 
 ```bash
 ./scripts/bump-version.sh --check       # every declared site agrees, and on what
-./scripts/bump-version.sh 0.11.0        # bump, then audit the OLD version for stragglers
+./scripts/bump-version.sh patch         # or minor, major, or an explicit X.Y.Z; then audits
+                                        # the OLD version for stragglers
 ./scripts/bump-version.sh --check       # agreement again, at the new value
 ```
 
@@ -405,11 +406,15 @@ version-shaped, and `reference/test/bump-version.test.sh` pins that behaviour â€
 and a placeholder becomes a frozen literal in every vault generated afterwards, still looking
 like a valid stamp. Do not widen it.
 
-Tag the release commit, annotated, and push the tag to `origin` explicitly:
+**`.github/workflows/release.yml` covers the two steps that relied on memory.** A pull request into
+`main` fails unless its version is higher than `main`'s (`--ahead-of origin/main`). A push to `main`
+creates the tag `v<version>` on the merge commit if `origin` does not have it. That tag is annotated
+but unsigned: the runner has no maintainer key. For a signed tag, tag the release commit on `develop`
+and push it before merging; the workflow leaves an existing tag alone:
 
 ```bash
-git tag -a v0.11.0 -m "arscontexta 0.11.0"
-git push origin v0.11.0
+git tag -a vX.Y.Z -m "arscontexta X.Y.Z"
+git push origin vX.Y.Z
 ```
 
 Annotated, because a lightweight tag carries no date or author and `git describe` treats it
