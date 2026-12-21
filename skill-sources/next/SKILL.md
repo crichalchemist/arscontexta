@@ -325,7 +325,7 @@ SESSION_COUNT=$(grep -rL '^mined: true' ops/sessions/*.md 2>/dev/null | wc -l | 
 
 # Sourced, never re-implemented — a rule enforced by convention, NOT by a gate. This
 # comment used to claim `check-portability.sh` rejects inlined copies; it does not.
-# That script runs seven checks; check 7 detects a line-anchored `^field:` grep used
+# That script runs eight checks; check 7 detects a line-anchored `^field:` grep used
 # to select or count notes (hand-rolled frontmatter parsing), not copied awk parsers
 # or inlined link-extraction. The reason to source the library is the naive
 # `grep -rl "[[$NAME]]"` spelling: it counts links inside fenced blocks, does not
