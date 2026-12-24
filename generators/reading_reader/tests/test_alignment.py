@@ -369,6 +369,44 @@ class AlignmentBuilderTests(unittest.TestCase):
         self.assertEqual(alignment_coverage(markdown, result.sidecar), 1.0)
         self.assertEqual(len(result.sidecar.anchors), 7)
 
+    def test_a_word_whisper_could_not_time_stays_unanchored_instead_of_failing_the_book(self):
+        # Real whisper.cpp 1.9.6 output on a 32-second clip timed " one" in
+        # "write one line" from 27520 to 27520 ms. One untimed word must not fail
+        # a whole audiobook's alignment; it is left unanchored, never given a
+        # duration it does not have.
+        def token(text, start, end, p):
+            return {"text": text, "offsets": {"from": start, "to": end}, "p": p}
+
+        payload = json.dumps(
+            {
+                "transcription": [
+                    {
+                        "tokens": [
+                            token(" write", 27200, 27520, 0.98),
+                            token(" one", 27520, 27520, 0.994),
+                            token(" line", 27520, 27900, 0.97),
+                        ]
+                    }
+                ]
+            }
+        )
+
+        words = parse_whisper_json(payload)
+
+        self.assertEqual([word.text for word in words], ["write", "line"])
+        self.assertTrue(all(word.end > word.start for word in words))
+
+    def test_a_token_that_ends_before_it_starts_is_still_rejected(self):
+        payload = json.dumps(
+            {
+                "transcription": [
+                    {"tokens": [{"text": " back", "offsets": {"from": 900, "to": 400}, "p": 0.9}]}
+                ]
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "offsets.to"):
+            parse_whisper_json(payload)
+
     def test_runs_whisper_cli_with_full_json_and_temporary_output(self):
         whisper_json = json.dumps(
             {

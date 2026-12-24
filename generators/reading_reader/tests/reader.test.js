@@ -7,14 +7,20 @@ const {
   beginCapture,
   buildAnnotationPayload,
   describeAlignmentStatus,
+  followsPlayback,
+  formatClock,
+  livePassageAt,
   mapPlaybackTime,
   mapTimeToFocus,
   parseBook,
   parseManualTimeRange,
+  playbackSelection,
   pollAlignment,
   watchBuild,
   prepareAlignment,
   selectManualPassage,
+  selectionAtPause,
+  toggleManualSelection,
 } = require("../static/reader.js");
 
 const markdown = [
@@ -186,9 +192,10 @@ test("uses visible manual page mode when focus alignment is missing, stale, unce
     anchor("Opening", 0, "east", 6, 7, 0.95),
   ]);
   const cases = [
-    { time: 4.5, sidecar: null, alignmentStatus: "unavailable", state: "manual" },
-    { time: 4.5, sidecar: alignment, alignmentStatus: "stale", state: "stale" },
-    { time: 4.5, sidecar: alignment, alignmentStatus: "current", state: "uncertain" },
+    // Each stop tells the reader the way back: align, or pick the passage by hand.
+    { time: 4.5, sidecar: null, alignmentStatus: "unavailable", state: "manual", says: /align this book/i },
+    { time: 4.5, sidecar: alignment, alignmentStatus: "stale", state: "stale", says: /align this book again/i },
+    { time: 4.5, sidecar: alignment, alignmentStatus: "current", state: "uncertain", says: /pick the one you mean/i },
     {
       time: 6.5,
       sidecar: sidecar([
@@ -197,6 +204,8 @@ test("uses visible manual page mode when focus alignment is missing, stale, unce
       ]),
       alignmentStatus: "current",
       state: "gap",
+      // A pause between words is ordinary: no instruction, nothing to fix.
+      says: /^Between words\.$/,
     },
   ];
 
@@ -205,7 +214,7 @@ test("uses visible manual page mode when focus alignment is missing, stale, unce
     assert.equal(result.state, scenario.state);
     assert.equal(result.mode, "manual");
     assert.equal(result.focus, null);
-    assert.match(result.message, /manual|stale|confidence|word/i);
+    assert.match(result.message, scenario.says);
   }
 });
 
@@ -232,10 +241,12 @@ test("keeps stale and low-confidence alignment visible without treating it as au
 
   assert.equal(stale.state, "stale");
   assert.equal(stale.passage, null);
-  assert.match(stale.message, /stale/i);
+  // A stale alignment names its recovery.
+  assert.match(stale.message, /align this book again/i);
   assert.equal(uncertain.state, "uncertain");
   assert.equal(uncertain.passage.text, "The quiet river bends east.");
-  assert.match(uncertain.message, /confidence/i);
+  // The reader sees how unsure the alignment is, as a figure.
+  assert.match(uncertain.message, /\d+% confident/);
 });
 
 test("reports unmatched time spans instead of hiding alignment uncertainty", () => {
@@ -383,13 +394,13 @@ test("automatic capture rejects a stale paragraph selection when playback is in 
 
   assert.equal(previouslySelected.state, "automatic");
   assert.equal(beginCapture(previouslySelected, 6.1).capturePosition, 6.1);
-  assert.throws(() => beginCapture(previouslySelected, 6.5), /confirmed anchor window/i);
+  assert.throws(() => beginCapture(previouslySelected, 6.5), /moved past that word/i);
 });
 
 test("manual range parsing rejects blank start or end before numeric conversion", () => {
-  assert.throws(() => parseManualTimeRange("", "12"), /start.*required/i);
-  assert.throws(() => parseManualTimeRange("10", ""), /end.*required/i);
-  assert.throws(() => parseManualTimeRange(" ", "12"), /start.*required/i);
+  assert.throws(() => parseManualTimeRange("", "12"), /passage starts/i);
+  assert.throws(() => parseManualTimeRange("10", ""), /passage ends/i);
+  assert.throws(() => parseManualTimeRange(" ", "12"), /passage starts/i);
   assert.deepEqual(parseManualTimeRange("10", "12"), { start: 10, end: 12 });
 });
 
@@ -439,7 +450,7 @@ test("annotation payload requires a safe vault-relative audio source path", () =
     annotationId: "thought-11",
   };
 
-  assert.throws(() => buildAnnotationPayload(capture, details), /audio.*path/i);
+  assert.throws(() => buildAnnotationPayload(capture, details), /audio before saving/i);
   for (const audioPath of ["/outside.mp3", "../outside.mp3", "C:\\outside.mp3"]) {
     assert.throws(
       () => buildAnnotationPayload(capture, { ...details, audioPath }),
@@ -452,13 +463,13 @@ test("manual capture rejects an unconfirmed range or a position outside it", () 
   const paragraph = parseBook(markdown).chapters[0].paragraphs[0];
   const unconfirmed = selectManualPassage({}, paragraph);
 
-  assert.throws(() => beginCapture(unconfirmed, 10), /confirm.*time range/i);
+  assert.throws(() => beginCapture(unconfirmed, 10), /times by hand/i);
   const selected = selectManualPassage(
     {},
     paragraph,
     { start: 11, end: 13, confirmed: true },
   );
-  assert.throws(() => beginCapture(selected, 14), /within the confirmed passage range/i);
+  assert.throws(() => beginCapture(selected, 14), /outside the times set/i);
   assert.throws(() => buildAnnotationPayload({
     ...selected,
     capturePosition: 14,
@@ -475,7 +486,7 @@ test("uncertain alignment cannot be captured as if it were confirmed automatic m
   assert.throws(() => beginCapture({
     mode: "uncertain",
     passage: { ...passage, start: 8, end: 10 },
-  }, 9), /uncertain alignment.*manual/i);
+  }, 9), /unsure.*by hand/i);
 });
 
 test("describeAlignmentStatus reports coverage and enables automatic mode only when current", () => {
@@ -587,4 +598,137 @@ test("watchBuild applies nothing once cancelled by a later load", async () => {
     cancelled: () => true,
   });
   assert.deepEqual(applied, []);
+});
+
+test("a reader loaded before the first spoken word still follows playback once it starts", () => {
+  const book = parseBook(markdown);
+  const alignment = sidecar([
+    anchor("Opening", 0, "The", 0.05, 0.12),
+    anchor("Opening", 0, "quiet", 0.24, 0.52),
+  ]);
+  const prepared = prepareAlignment(book, alignment);
+  let selected = null;
+  let focus = null;
+  // Load renders time 0.00, in the silence before the first word; playback then reaches 0.30.
+  for (const time of [0, 0.3]) {
+    assert.equal(followsPlayback(selected, false), true, `playback stopped driving the page at ${time}s`);
+    focus = mapTimeToFocus({ time, book, sidecar: alignment, alignmentStatus: "current", prepared });
+    selected = playbackSelection(focus);
+  }
+  assert.equal(focus.mode, "automatic");
+  assert.equal(focus.focus.text, "quiet");
+  assert.equal(selected.mode, "automatic");
+});
+
+test("a passage the user picks still stops playback from moving the page", () => {
+  const book = parseBook(markdown);
+  const picked = selectManualPassage(null, book.sections[0].paragraphs[0]);
+  assert.equal(followsPlayback(picked, false), false);
+  assert.equal(followsPlayback(null, true), false);
+});
+
+function riverAlignment() {
+  return sidecar([
+    anchor("Opening", 0, "The", 8.2, 8.5),
+    anchor("Opening", 0, "quiet", 8.5, 8.9),
+    anchor("Opening", 0, "river", 8.9, 9.1),
+    anchor("Opening", 0, "bends", 9.3, 9.5),
+    anchor("Opening", 0, "east", 9.5, 9.8),
+  ]);
+}
+
+function pauseAt(time, selectedState, alignment = riverAlignment()) {
+  const book = parseBook(markdown);
+  return selectionAtPause({
+    time,
+    book,
+    sidecar: alignment,
+    alignmentStatus: "current",
+    prepared: prepareAlignment(book, alignment),
+    selectedState,
+  });
+}
+
+test("a pause a moment after the last screen update still captures the word being spoken", () => {
+  const book = parseBook(markdown);
+  const alignment = riverAlignment();
+  // The page last updated during "quiet"; the listener pauses during "river".
+  const lastTick = playbackSelection(mapTimeToFocus({
+    time: 8.6, book, sidecar: alignment, alignmentStatus: "current", prepared: prepareAlignment(book, alignment),
+  }));
+  assert.throws(() => beginCapture(lastTick, 8.95), /moved past that word/i);
+
+  const capture = beginCapture(pauseAt(8.95, lastTick), 8.95);
+  assert.equal(capture.mode, "automatic");
+  assert.equal(capture.focus.text, "river");
+  assert.equal(capture.passage.text, "The quiet river bends east.");
+});
+
+test("a pause between two words of a confirmed passage still captures that passage", () => {
+  const selection = pauseAt(9.2, null);
+  assert.equal(selection.mode, "automatic");
+  assert.equal(selection.focus, null);
+  const capture = beginCapture(selection, 9.2);
+  assert.equal(capture.passage.text, "The quiet river bends east.");
+  assert.equal(capture.capturePosition, 9.2);
+  assert.throws(() => beginCapture(selection, 12), /outside the times set/i);
+});
+
+test("a pause outside any confirmed passage captures nothing, and a passage the user picked is kept", () => {
+  assert.equal(pauseAt(2, null), null);
+  const book = parseBook(markdown);
+  const picked = selectManualPassage(null, book.chapters[0].paragraphs[1]);
+  assert.equal(pauseAt(9.2, picked), picked);
+});
+
+test("clicking the picked paragraph again hands the page back to the audio", () => {
+  const book = parseBook(markdown);
+  const [first, second] = book.chapters[0].paragraphs;
+  const picked = toggleManualSelection(null, first);
+  assert.equal(picked.mode, "manual");
+  assert.equal(picked.passage.text, first.text);
+  assert.equal(toggleManualSelection(picked, first), null);
+  assert.equal(toggleManualSelection(picked, second).passage.text, second.text);
+});
+
+test("audio positions read as clock time a listener can find on the player", () => {
+  assert.equal(formatClock(0), "0:00");
+  assert.equal(formatClock(42.7), "0:42");
+  assert.equal(formatClock(61), "1:01");
+  assert.equal(formatClock(3761.9), "1:02:41");
+  assert.equal(formatClock(Number.NaN), "0:00");
+});
+
+test("before the first spoken word and after the last, the reader is waiting, not failing", () => {
+  const book = parseBook(markdown);
+  const alignment = riverAlignment();
+  const at = (time) => mapPlaybackTime({
+    time, book, sidecar: alignment, alignmentStatus: "current", prepared: prepareAlignment(book, alignment),
+  });
+  assert.equal(at(2).state, "waiting");
+  assert.equal(at(2).passage, null);
+  assert.equal(at(12).state, "waiting");
+  assert.equal(at(8.6).state, "automatic");
+});
+
+test("hand-entered times accept the clock form the player shows, as well as seconds", () => {
+  assert.deepEqual(parseManualTimeRange("1:02:41", "1:02:47.5"), { start: 3761, end: 3767.5 });
+  assert.deepEqual(parseManualTimeRange("2:05", "125.5"), { start: 125, end: 125.5 });
+  assert.deepEqual(parseManualTimeRange("12", "14"), { start: 12, end: 14 });
+  assert.throws(() => parseManualTimeRange("1:75", "2:00"), /start/i);
+  assert.throws(() => parseManualTimeRange("ten", "12"), /start/i);
+  assert.throws(() => parseManualTimeRange("0:10", "0:10"), /end.*after/i);
+});
+
+test("the passage being narrated stays live through a pause between words, and nothing is live past the narration", () => {
+  const book = parseBook(markdown);
+  const alignment = riverAlignment();
+  const at = (time) => livePassageAt({
+    time, book, sidecar: alignment, alignmentStatus: "current", prepared: prepareAlignment(book, alignment),
+  });
+  const gap = at(9.2);
+  assert.ok(gap, "a word gap inside a passage keeps that passage live");
+  assert.equal(gap.text, at(9.4).text);
+  assert.equal(at(12), null);
+  assert.equal(livePassageAt({ time: 9.2, book, sidecar: null, alignmentStatus: "unavailable" }), null);
 });
